@@ -14,6 +14,8 @@ from app.schemas.auth import (
     RegistrationVerificationResponse,
     ResendVerificationResponse,
     LoginRequest,
+    ForgotPasswordRequest,
+    ResetPasswordRequest,
     SelectProfileRequest,
 )
 
@@ -23,6 +25,8 @@ from app.services.auth import (
     resend_registration_code,
     login_account,
     select_profile,
+    request_password_reset,
+    reset_account_password,
 )
 
 
@@ -113,6 +117,36 @@ def login(
         password=request.password,
     )
 
+# =================================================
+# REQUEST PASSWORD RESET
+# =================================================
+
+@router.post("/forgot-password")
+def forgot_password(
+    request: ForgotPasswordRequest,
+    db: Session = Depends(get_db),
+):
+    return request_password_reset(
+        db=db,
+        email=request.email,
+    )
+
+
+# =================================================
+# RESET PASSWORD
+# =================================================
+
+@router.post("/reset-password")
+def reset_password(
+    request: ResetPasswordRequest,
+    db: Session = Depends(get_db),
+):
+    return reset_account_password(
+        db=db,
+        email=request.email,
+        verification_code=request.verification_code,
+        new_password=request.new_password,
+    )
 
 # =================================================
 # SELECT PROFILE

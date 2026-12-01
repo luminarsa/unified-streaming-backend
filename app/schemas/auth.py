@@ -216,6 +216,30 @@ class LoginRequest(BaseModel):
     def normalize_email(cls, value: str) -> str:
         return value.strip().lower()
 
+from pydantic import BaseModel, Field
+
+
+# =================================================
+# PASSWORD RESET
+# =================================================
+
+class ForgotPasswordRequest(BaseModel):
+    email: str
+
+
+class ResetPasswordRequest(BaseModel):
+    email: str
+
+    verification_code: str = Field(
+        min_length=6,
+        max_length=6,
+        pattern=r"^[0-9]{6}$",
+    )
+
+    new_password: str = Field(
+        min_length=8,
+        max_length=128,
+    )
 
 class SelectProfileRequest(BaseModel):
     profile_id: UUID

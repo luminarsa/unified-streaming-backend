@@ -3,7 +3,8 @@ import os
 import hmac
 import hashlib
 import secrets
-
+from datetime import timedelta, timezone
+from zoneinfo import ZoneInfo
 from datetime import timedelta
 from uuid import UUID
 
@@ -35,7 +36,6 @@ from app.utils.auth import (
 from app.services.mailing_system.email_service import send_email
 from app.services.mailing_system.email_templates import registration_verification_email
 
-
 # -------------------------------------------------
 # EMAIL VERIFICATION SETTINGS
 # -------------------------------------------------
@@ -46,6 +46,23 @@ VERIFICATION_MAX_ATTEMPTS = 5
 VERIFICATION_RESEND_COOLDOWN_SECONDS = 60
 
 VERIFICATION_PURPOSE = "registration"
+
+# -------------------------------------------------
+# SOUTH AFRICAN TIMEZONE
+# -------------------------------------------------
+
+SAST = ZoneInfo("Africa/Johannesburg")
+
+# -------------------------------------------------
+# PASSWORD RESET SETTINGS
+# -------------------------------------------------
+
+PASSWORD_RESET_PURPOSE = "password_reset"
+
+PASSWORD_RESET_CODE_LENGTH = 6
+PASSWORD_RESET_EXPIRY_MINUTES = 10
+PASSWORD_RESET_MAX_ATTEMPTS = 5
+PASSWORD_RESET_RESEND_COOLDOWN_SECONDS = 60
 
 
 # -------------------------------------------------
@@ -106,6 +123,68 @@ def send_registration_verification_email(
         text_body=email_content["text"],
     )
 
+# -------------------------------------------------
+# PASSWORD RESET EMAIL
+# -------------------------------------------------
+
+def send_password_reset_email(
+    email: str,
+    code: str,
+) -> None:
+    """Send the password reset PIN to the account email."""
+
+    subject = "Reset Your Lumina Password"
+
+    html_body = f"""
+    <html>
+        <body style="font-family: Arial, sans-serif; color: #222;">
+            <h2>Password Reset Request</h2>
+
+            <p>
+                We received a request to reset your Lumina password.
+            </p>
+
+            <p>Your password reset code is:</p>
+
+            <h1 style="letter-spacing: 8px; color: #6C63FF;">
+                {code}
+            </h1>
+
+            <p>
+                This code expires in
+                {PASSWORD_RESET_EXPIRY_MINUTES} minutes.
+            </p>
+
+            <p>
+                If you did not request a password reset,
+                you can safely ignore this email.
+            </p>
+
+            <p>Regards,<br> The Lumina RSA Team</p>
+        </body>
+    </html>
+    """
+
+    text_body = f"""
+    Password Reset Request
+
+    We received a request to reset your Lumina password.
+
+    Your password reset code is: {code}
+
+    This code expires in {PASSWORD_RESET_EXPIRY_MINUTES} minutes.
+
+    If you did not request a password reset, ignore this email.
+
+    The Lumina RSA Team
+    """
+
+    send_email(
+        recipient=email,
+        subject=subject,
+        html_body=html_body,
+        text_body=text_body,
+    )
 
 def create_registration_verification(
     db: Session,
@@ -287,7 +366,7 @@ def verify_registration_code(
     """
 
     email = email.strip().lower()
-    current_time = now_utc()
+    current_time = now_utc().astimezone(timezone.utc)
 
     # ---------------------------------------------
     # 1. Find account
@@ -488,7 +567,7 @@ def resend_registration_code(
 
     if previous_verification is not None:
         cooldown_end = (
-            previous_verification.created_at
+            previous_verification.created_at.astimezone(SAST)
             + timedelta(seconds=VERIFICATION_RESEND_COOLDOWN_SECONDS)
         )
 
@@ -609,6 +688,288 @@ def login_account(
         db.rollback()
         raise
 
+# -------------------------------------------------
+# REQUEST PASSWORD RESET
+# -------------------------------------------------
+
+def request_password_reset(
+    db: Session,
+    email: str,
+) -> dict:
+    """
+    Generate and email a password reset PIN.
+
+    Does not reveal whether an email address
+    is registered with Lumina.
+    """
+
+    email = email.strip().lower()
+    current_time = now_utc().astimezone(timezone.utc)
+
+    # ---------------------------------------------
+    # 1. Find account
+    # ---------------------------------------------
+
+    account = db.scalar(
+        select(Account).where(
+            Account.email == email
+        )
+    )
+
+    # Return the same response for unknown,
+    # inactive and unverified accounts.
+
+    generic_response = {
+        "success": True,
+        "message": (
+            "If an eligible account exists with that email, "
+            "a password reset code will be sent."
+        ),
+        "expires_in_minutes": PASSWORD_RESET_EXPIRY_MINUTES,
+    }
+
+    if (
+        account is None
+        or account.status != "active"
+        or not account.email_verified
+    ):
+        return generic_response
+
+    # ---------------------------------------------
+    # 2. Find previous password reset code
+    # ---------------------------------------------
+
+    previous_verification = db.scalar(
+        select(EmailVerification)
+        .where(
+            EmailVerification.account_id == account.id,
+            EmailVerification.purpose == PASSWORD_RESET_PURPOSE,
+        )
+        .order_by(
+            EmailVerification.created_at.desc()
+        )
+    )
+
+    # ---------------------------------------------
+    # 3. Enforce resend cooldown
+    # ---------------------------------------------
+
+    if previous_verification is not None:
+
+        cooldown_end = (
+            previous_verification.created_at.astimezone(SAST)
+            + timedelta(
+                seconds=PASSWORD_RESET_RESEND_COOLDOWN_SECONDS
+            )
+        )
+
+        if current_time < cooldown_end:
+            return generic_response
+
+    try:
+        # -----------------------------------------
+        # 4. Invalidate previous unused codes
+        # -----------------------------------------
+
+        previous_codes = db.scalars(
+            select(EmailVerification).where(
+                EmailVerification.account_id == account.id,
+                EmailVerification.purpose == PASSWORD_RESET_PURPOSE,
+                EmailVerification.used_at.is_(None),
+            )
+        ).all()
+
+        for verification in previous_codes:
+            verification.used_at = current_time.astimezone(SAST)
+
+        # -----------------------------------------
+        # 5. Generate new PIN
+        # -----------------------------------------
+
+        code = generate_verification_code()
+
+        verification = EmailVerification(
+            account_id=account.id,
+            purpose=PASSWORD_RESET_PURPOSE,
+            code_hash=hash_verification_code(
+                account_id=account.id,
+                code=code,
+                purpose=PASSWORD_RESET_PURPOSE,
+            ),
+            expires_at=current_time.astimezone(SAST) + timedelta(
+                minutes=PASSWORD_RESET_EXPIRY_MINUTES
+            ),
+            attempts=0,
+        )
+
+        db.add(verification)
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
+    # ---------------------------------------------
+    # 6. Send password reset email
+    # ---------------------------------------------
+
+    try:
+        send_password_reset_email(
+            email=account.email,
+            code=code,
+        )
+
+    except Exception as exc:
+        import traceback
+
+        print("\n========== PASSWORD RESET EMAIL ERROR ==========")
+        print("Error type:", type(exc).__name__)
+        print("Error message:", str(exc))
+        traceback.print_exc()
+        print("================================================\n")
+
+        raise HTTPException(
+            status_code=503,
+            detail="Could not send the password reset email. Please try again later.",
+        ) from exc
+
+    return generic_response
+
+
+# -------------------------------------------------
+# RESET ACCOUNT PASSWORD
+# -------------------------------------------------
+
+def reset_account_password(
+    db: Session,
+    email: str,
+    verification_code: str,
+    new_password: str,
+) -> dict:
+
+    email = email.strip().lower()
+    verification_code = verification_code.strip()
+    current_time = now_utc().astimezone(timezone.utc)
+
+    try:
+        # 1. Find account
+        account = db.scalar(
+            select(Account)
+            .where(func.lower(Account.email) == email)
+            .execution_options(populate_existing=True)
+        )
+
+        if (
+            account is None
+            or account.status != "active"
+            or not account.email_verified
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid or expired password reset code.",
+            )
+
+        # 2. Find the newest unused reset code
+        verification = db.scalar(
+            select(EmailVerification)
+            .where(
+                EmailVerification.account_id == account.id,
+                EmailVerification.purpose == PASSWORD_RESET_PURPOSE,
+                EmailVerification.used_at.is_(None),
+            )
+            .order_by(EmailVerification.created_at.desc())
+            .execution_options(populate_existing=True)
+        )
+
+        if verification is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid or expired password reset code.",
+            )
+
+        # 3. Check expiry
+        expires_at = verification.expires_at
+
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+
+        if expires_at <= current_time:
+            verification.used_at = current_time
+            db.commit()
+
+            raise HTTPException(
+                status_code=400,
+                detail="Password reset code has expired. Request a new code.",
+            )
+
+        # 4. Check maximum attempts
+        if verification.attempts >= PASSWORD_RESET_MAX_ATTEMPTS:
+            verification.used_at = current_time
+            db.commit()
+
+            raise HTTPException(
+                status_code=429,
+                detail="Maximum password reset attempts exceeded. Request a new code.",
+            )
+
+        # 5. Verify PIN
+        verification.attempts += 1
+
+        submitted_hash = hash_verification_code(
+            account_id=account.id,
+            code=verification_code,
+            purpose=PASSWORD_RESET_PURPOSE,
+        )
+
+        if not hmac.compare_digest(
+            submitted_hash,
+            verification.code_hash,
+        ):
+            if verification.attempts >= PASSWORD_RESET_MAX_ATTEMPTS:
+                verification.used_at = current_time
+
+            db.commit()
+
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid password reset code.",
+            )
+
+        # 6. Hash and update password
+        account.password_hash = hash_password(new_password)
+
+        # 7. Mark PIN as used
+        verification.used_at = current_time
+
+        # 8. Revoke existing sessions
+        active_sessions = db.scalars(
+            select(AuthSession).where(
+                AuthSession.account_id == account.id,
+                AuthSession.revoked_at.is_(None),
+            )
+        ).all()
+
+        for session in active_sessions:
+            session.revoked_at = current_time
+            session.revoked_reason = "password_reset"
+
+        # 9. Save everything
+        db.commit()
+
+        return {
+            "success": True,
+            "message": (
+                "Your password has been reset successfully. "
+                "Please sign in using your new password."
+            ),
+        }
+
+    except HTTPException:
+        raise
+
+    except Exception:
+        db.rollback()
+        raise
 
 def create_profile(
     db: Session,
@@ -643,7 +1004,7 @@ def create_profile(
     # 2. VALIDATE AUTHENTICATION SESSION
     # ---------------------------------------------
 
-    current_time = now_utc()
+    current_time = now_utc().astimezone(timezone.utc)
 
     session = db.scalar(
         select(AuthSession).where(

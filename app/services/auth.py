@@ -1209,12 +1209,27 @@ def select_profile(
         )
     )
 
+    if device is None:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "DEVICE_NOT_REGISTERED",
+                "message": (
+                    "This device is not registered to your account. "
+                    "Register the device using POST /api/v1/devices/register "
+                    "before selecting a profile."
+                ),
+                "action": "REGISTER_DEVICE",
+            },
+        )
+
     if not device.is_name_confirmed:
         raise HTTPException(
             status_code=403,
             detail={
                 "code": "DEVICE_NAME_REQUIRED",
                 "message": "Please provide a name for this device before selecting a profile.",
+                "device_id": str(device.id),
             },
         )
 

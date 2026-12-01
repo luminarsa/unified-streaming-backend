@@ -197,7 +197,9 @@ def get_account_profiles(
     # 8. Calculate account limits from its plan
     # ---------------------------------------------
 
-    profile_limit = 0
+    # Every account can have at least five profiles, even without
+    # a subscription. Higher-stream plans increase this limit.
+    profile_limit = 5
     simultaneous_streams_limit = 0
     has_active_access = False
 
@@ -217,9 +219,9 @@ def get_account_profiles(
                     plan.max_simultaneous_streams
                 )
 
-                # Profile limit cannot exceed five or the
-                # plan's simultaneous stream allowance.
-                profile_limit = min(
+                # Profile limit is at least five and increases
+                # to match plans that allow more than five streams.
+                profile_limit = max(
                     5,
                     simultaneous_streams_limit,
                 )
@@ -407,7 +409,9 @@ def get_web_account_profiles(
     # 6. Calculate account limits from its plan
     # ---------------------------------------------
 
-    profile_limit = 0
+    # Every account can have at least five profiles, even without
+    # a subscription. Higher-stream plans increase this limit.
+    profile_limit = 5
     simultaneous_streams_limit = 0
     has_active_access = False
 
@@ -427,9 +431,9 @@ def get_web_account_profiles(
                     plan.max_simultaneous_streams
                 )
 
-                # Profile limit cannot exceed five or the
-                # plan's simultaneous stream allowance.
-                profile_limit = min(
+                # Profile limit is at least five and increases
+                # to match plans that allow more than five streams.
+                profile_limit = max(
                     5,
                     simultaneous_streams_limit,
                 )

@@ -2418,6 +2418,7 @@ def get_platform_home(
     region_code = config.region_code or settings.tmdb_region
     language = config.language or settings.tmdb_language
 
+    # Return the platform's configured discovery sources.
     provider_ids = _get_provider_ids(
         db,
         platform_id,
@@ -2438,6 +2439,33 @@ def get_platform_home(
         )
     ).all()
 
+    company_ids = list(dict.fromkeys(
+        int(company.tmdb_company_id)
+        for company in companies
+        if company.tmdb_company_id is not None
+    ))
+
+    network_ids = list(dict.fromkeys(
+        int(network.tmdb_network_id)
+        for network in networks
+        if network.tmdb_network_id is not None
+    ))
+
+    # Keep the stored preference objects intact for frontend ranking.
+    preferences = profile.preferences or {}
+    preferred_genres = []
+
+    for value in preferences.get("preferred_genres", []):
+        try:
+            genre_id = int(value)
+        except (TypeError, ValueError):
+            continue
+
+        if genre_id not in preferred_genres:
+            preferred_genres.append(genre_id)
+
+    section_preferences = _get_section_preferences(profile)
+
     sliders = db.scalars(
         select(SliderDefinition)
         .where(
@@ -2447,178 +2475,34 @@ def get_platform_home(
         .order_by(SliderDefinition.display_order)
     ).all()
 
-    preferences = profile.preferences or {}
-    preferred_genres = {
-        int(value)
-        for value in preferences.get("preferred_genres", [])
-        if str(value).isdigit()
-    }
-
-    company_ids = list({
-        company.tmdb_company_id
-        for company in companies
-        if company.tmdb_company_id
-    })
-
-    network_ids = list({
-        network.tmdb_network_id
-        for network in networks
-        if network.tmdb_network_id
-    })
-
     home_sliders = []
 
-    with TMDBClient() as tmdb:
-        continue_results = _get_continue_watching_results(
-            db=db,
-            tmdb=tmdb,
-            platform=platform,
-            profile=profile,
-        )
+    for slider in sliders:
+        if slider.media_scope == "movies":
+            media_types = (
+                ["movie"] if platform.supports_movies else []
+            )
+        elif slider.media_scope == "tv_shows":
+            media_types = (
+                ["tv"] if platform.supports_tv_shows else []
+            )
+        else:
+            media_types = []
+            if platform.supports_movies:
+                media_types.append("movie")
+            if platform.supports_tv_shows:
+                media_types.append("tv")
 
-        # Continue Watching must appear before the discovery sliders.
-        if continue_results:
-            home_sliders.append({
-                "key": "continue_watching",
-                "title": f"Continue Watching on {platform.name}",
-                "strategy": "continue_watching",
-                "media_scope": "mixed",
-                "results": continue_results,
-            })
-
-        for slider in sliders:
-            if slider.media_scope == "movies":
-                media_types = (
-                    ["movie"] if platform.supports_movies else []
-                )
-            elif slider.media_scope == "tv_shows":
-                media_types = (
-                    ["tv"] if platform.supports_tv_shows else []
-                )
-            else:
-                media_types = []
-                if platform.supports_movies:
-                    media_types.append("movie")
-                if platform.supports_tv_shows:
-                    media_types.append("tv")
-
-            candidates = {}
-
-            for media_type in media_types:
-                endpoint = (
-                    "/discover/movie"
-                    if media_type == "movie"
-                    else "/discover/tv"
-                )
-
-                # Main source: provider-filtered discovery.
-                results = _fetch_discovery(
-                    tmdb=tmdb,
-                    endpoint=endpoint,
-                    media_type=media_type,
-                    provider_ids=provider_ids,
-                    region_code=region_code,
-                    language=language,
-                    page_size=slider.page_size,
-                    strategy=slider.strategy,
-                    genre_ids=slider.genre_ids or [],
-                    overrides=slider.query_overrides or {},
-                )
-
-                for item in results:
-                    if media_type == "tv" and "name" not in item:
-                        continue
-
-                    if media_type == "movie" and "title" not in item:
-                        continue
-
-                    candidates[(media_type, item["id"])] = item
-
-                # Supplementary source: mapped companies. Keep the
-                # watch-provider filter in place to avoid adding titles
-                # solely because a company produced them.
-
-                if company_ids:
-                    company_results = _fetch_discovery(
-                        tmdb=tmdb,
-                        endpoint=endpoint,
-                        media_type=media_type,
-                        provider_ids=provider_ids,
-                        region_code=region_code,
-                        language=language,
-                        page_size=slider.page_size,
-                        strategy=slider.strategy,
-                        genre_ids=slider.genre_ids or [],
-                        overrides=slider.query_overrides or {},
-                        company_ids=company_ids,
-                    )
-
-                    for item in company_results:
-                        candidates[(media_type, item["id"])] = item
-
-                # TV networks are only applicable to TV discovery.
-                if media_type == "tv" and networks:
-                    network_results = _fetch_discovery(
-                        tmdb=tmdb,
-                        endpoint=endpoint,
-                        media_type=media_type,
-                        provider_ids=provider_ids,
-                        region_code=region_code,
-                        language=language,
-                        page_size=slider.page_size,
-                        strategy=slider.strategy,
-                        genre_ids=slider.genre_ids or [],
-                        overrides=slider.query_overrides or {},
-                        network_ids=network_ids,
-                    )
-
-                    for item in network_results:
-                        candidates[(media_type, item["id"])] = item
-
-            normalized = []
-
-            for (media_type, _), item in candidates.items():
-                if not _is_allowed_for_profile(item, profile):
-                    continue
-
-                title = _normalise_title(item, media_type)
-                normalized.append(title)
-
-            # Randomise the filtered candidate pool on each request.
-        
-            if slider.strategy == "top_picks":
-                normalized.sort(
-                    key=lambda item: _recommendation_score(
-                        item,
-                        preferred_genres,
-                    ),
-                    reverse=True,
-                )
-
-            elif slider.strategy in {
-                "newest",
-                "recent",
-                "latest",
-                "new_releases",
-            }:
-                normalized.sort(
-                    key=lambda item: item.get("release_date") or "",
-                    reverse=True,
-                )
-
-            else:
-                normalized.sort(
-                    key=lambda item: item.get("popularity", 0),
-                    reverse=True,
-                )
-
-            home_sliders.append({
-                "key": slider.key,
-                "title": slider.title,
-                "strategy": slider.strategy,
-                "media_scope": slider.media_scope,
-                "results": normalized[:slider.page_size],
-            })
+        home_sliders.append({
+            "title": slider.title,
+            "strategy": slider.strategy,
+            "media_scope": slider.media_scope,
+            "media_types": media_types,
+            "page_size": slider.page_size,
+            "display_order": slider.display_order,
+            "genre_ids": slider.genre_ids or [],
+            "query_overrides": slider.query_overrides or {},
+        })
 
     return {
         "platform": {
@@ -2637,5 +2521,15 @@ def get_platform_home(
         },
         "region": region_code,
         "language": language,
+        "personalization": {
+            "preferred_genres": preferred_genres,
+            "genre_preferences": section_preferences["genre_preferences"],
+            "keyword_preferences": section_preferences["keyword_preferences"],
+        },
+        "discovery_sources": {
+            "watch_provider_ids": provider_ids,
+            "company_ids": company_ids,
+            "network_ids": network_ids,
+        },
         "sliders": home_sliders,
     }

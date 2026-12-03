@@ -2475,34 +2475,22 @@ def get_platform_home(
         .order_by(SliderDefinition.display_order)
     ).all()
 
-    home_sliders = []
-
-    for slider in sliders:
-        if slider.media_scope == "movies":
-            media_types = (
-                ["movie"] if platform.supports_movies else []
-            )
-        elif slider.media_scope == "tv_shows":
-            media_types = (
-                ["tv"] if platform.supports_tv_shows else []
-            )
-        else:
-            media_types = []
-            if platform.supports_movies:
-                media_types.append("movie")
-            if platform.supports_tv_shows:
-                media_types.append("tv")
-
-        home_sliders.append({
+    home_sliders = [
+        {
+            "id": str(slider.id),
+            "platform_id": str(slider.platform_id),
+            "key": slider.key,
             "title": slider.title,
             "strategy": slider.strategy,
             "media_scope": slider.media_scope,
-            "media_types": media_types,
-            "page_size": slider.page_size,
-            "display_order": slider.display_order,
             "genre_ids": slider.genre_ids or [],
             "query_overrides": slider.query_overrides or {},
-        })
+            "display_order": slider.display_order,
+            "page_size": slider.page_size,
+            "enabled": slider.enabled,
+        }
+        for slider in sliders
+    ]
 
     return {
         "platform": {

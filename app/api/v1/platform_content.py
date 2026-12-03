@@ -8,7 +8,6 @@ from app.schemas.platform_search import PlatformSearchEntitlements
 from app.services.platform_search import (
     get_platform_search_entitlements,
 )
-from app.services.platform_home import PlatformHomeService
 from app.services.content import get_unified_home, get_platform_home
 from app.utils.auth import decode_access_token
 
@@ -147,7 +146,7 @@ def get_platform_search_entitlements_endpoint(
 
 
 @router.get("/{platform_id}/home")
-async def get_platform_home_page(
+def get_platform_home_page(
     platform_id: UUID,
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     db: Session = Depends(get_db),
@@ -174,10 +173,8 @@ async def get_platform_home_page(
             detail="The active profile does not belong to this account.",
         )
 
-    service = PlatformHomeService()
-
-    return await service.home(
+    return get_platform_home(
         db=db,
         platform_id=platform_id,
-        viewer_profile=profile,
+        profile=profile,
     )

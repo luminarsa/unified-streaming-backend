@@ -75,15 +75,15 @@ def create_referral_attribution(db: Session, referred_account: Account, referral
 
 def get_first_invoice_discount(db: Session, account_id, gross_amount, currency: str):
     """Apply 10% to the first invoice created for a permanently attributed account."""
-    # Serialize concurrent checkout attempts for this account so two first invoices
-    # cannot both receive the discount.
-    db.query(Account).filter(Account.id == account_id).with_for_update().first()
-
     attribution = db.query(ReferralAttribution).filter(
         ReferralAttribution.referred_account_id == account_id
     ).first()
     if not attribution:
         return Decimal(str(gross_amount)), Decimal("0.00"), None
+
+    # Serialize referred-account checkouts so concurrent attempts cannot both
+    # create a discounted first invoice.
+    db.query(Account).filter(Account.id == account_id).with_for_update().first()
 
     prior_discounted_invoice = db.query(PaymentTransaction.id).filter(
         PaymentTransaction.account_id == account_id,

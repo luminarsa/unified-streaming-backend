@@ -154,6 +154,8 @@ CREATE TABLE IF NOT EXISTS creator_audit_logs (
 CREATE INDEX IF NOT EXISTS ix_creator_audit_logs_creator_id ON creator_audit_logs(creator_id);
 CREATE INDEX IF NOT EXISTS ix_creator_audit_logs_account_id ON creator_audit_logs(account_id);
 
+ALTER TABLE accounts ALTER COLUMN referral_code_used TYPE VARCHAR(30);
+
 ALTER TABLE payment_transactions
     ADD COLUMN IF NOT EXISTS gross_amount NUMERIC(12,2),
     ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(12,2) NOT NULL DEFAULT 0,

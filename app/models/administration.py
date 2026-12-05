@@ -1,7 +1,6 @@
 import uuid
 
 from sqlalchemy import (
-    Boolean,
     CheckConstraint,
     Column,
     DateTime,
@@ -22,7 +21,7 @@ class AdminAccount(Base):
     __tablename__ = "admin_accounts"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    email = Column(String(320), unique=True, index=True, nullable=False)
+    email = Column(String(320), unique=True, nullable=False)
     full_name = Column(String(120), nullable=False)
     password_hash = Column(Text, nullable=False)
 
@@ -72,7 +71,7 @@ class AdminSession(Base):
         index=True,
         nullable=False,
     )
-    token_hash = Column(String(64), unique=True, nullable=False, index=True)
+    token_hash = Column(String(64), unique=True, nullable=False)
     user_agent = Column(String(500))
     ip_address = Column(String(64))
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)

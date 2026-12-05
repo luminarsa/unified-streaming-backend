@@ -65,23 +65,6 @@ def get_authenticated_account_id(
             detail="Invalid account identity in access token.",
         )
 
-@router.get("/paypal/inspect-identity")
-async def inspect_paypal_account(
-    account_id: str = Depends(get_current_account_id),
-):
-    try:
-        return await inspect_paypal_identity()
-
-    except PayPalError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
-    return {
-        "identity": await inspect_paypal_identity(),
-        "configuration": get_paypal_diagnostics(),
-    }
-
 # ---------------------------------------------------------
 # PAYPAL SUBSCRIPTION CHECKOUT
 # ---------------------------------------------------------

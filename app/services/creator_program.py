@@ -68,6 +68,27 @@ def create_referral_attribution(db: Session, referred_account: Account, referral
     return attribution
 
 
+def get_first_invoice_discount(db: Session, account_id, gross_amount, currency: str):
+    """Return the one-time 10% discount snapshot for a referred account's first paid invoice."""
+    attribution = db.query(ReferralAttribution).filter(
+        ReferralAttribution.referred_account_id == account_id
+    ).first()
+    if not attribution:
+        return Decimal(str(gross_amount)), Decimal("0.00"), None
+
+    prior_paid = db.query(PaymentTransaction.id).filter(
+        PaymentTransaction.account_id == account_id,
+        PaymentTransaction.status == "completed",
+        PaymentTransaction.transaction_type.in_(("initial", "renewal", "plan_change")),
+    ).first()
+    if prior_paid:
+        return Decimal(str(gross_amount)), Decimal("0.00"), attribution
+
+    gross = Decimal(str(gross_amount)).quantize(Decimal("0.01"))
+    discount = (gross * Decimal("0.10")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return gross - discount, discount, attribution
+
+
 def apply_for_creator(db: Session, account_id, display_name: str, promotion_description: str | None):
     account = db.query(Account).filter(Account.id == account_id, Account.status == "active").first()
     if not account:
@@ -123,6 +144,14 @@ def approve_creator_application(
         raise ValueError("Active HOUSEHOLD_PLUS plan was not found.")
 
     now = datetime.now(timezone.utc)
+    paid_subscription = db.query(Subscription).filter(
+        Subscription.account_id == application.account_id,
+        Subscription.status == "active",
+        Subscription.current_period_end.isnot(None),
+        Subscription.current_period_end > now,
+        Subscription.provider != "creator_reward",
+    ).order_by(Subscription.current_period_end.desc()).first()
+    benefit_start = paid_subscription.current_period_end if paid_subscription else now
     creator = CreatorProfile(account_id=application.account_id, status="approved", approved_at=now)
     db.add(creator)
     db.flush()
@@ -130,13 +159,13 @@ def approve_creator_application(
     referral = CreatorReferralCode(creator_id=creator.id, code=code, is_active=True)
     db.add(referral)
 
-    benefit_end = now + timedelta(days=30)
+    benefit_end = benefit_start + timedelta(days=30)
     subscription = Subscription(
         account_id=application.account_id,
         plan_id=plan.id,
-        status="active",
+        status="active" if benefit_start <= now else "pending",
         provider="creator_reward",
-        current_period_start=now,
+        current_period_start=benefit_start,
         current_period_end=benefit_end,
         next_billing_at=None,
     )
@@ -200,6 +229,29 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
     captured = Decimal(str(transaction.amount)).quantize(Decimal("0.01"))
     commission = (captured * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
+    from app.models.commercial import Card2CryptoPayment
+    card_payment = db.query(Card2CryptoPayment).filter(
+        Card2CryptoPayment.payment_transaction_id == transaction.id
+    ).first()
+    subscription = db.query(Subscription).filter(
+        Subscription.id == transaction.subscription_id
+    ).first()
+    plan = db.query(Plan).filter(Plan.id == subscription.plan_id).first() if subscription else None
+
+    if card_payment:
+        fx_rate = Decimal(str(card_payment.exchange_rate))
+    elif (transaction.currency or "").upper() == "ZAR":
+        fx_rate = Decimal("1")
+    elif plan and plan.paypal_price and plan.price_minor:
+        # Lumina's configured plan ZAR/USD price pair is the invoice FX snapshot.
+        zar_list_price = Decimal(str(plan.price_minor)) / Decimal("1000")
+        fx_rate = zar_list_price / Decimal(str(plan.paypal_price))
+    else:
+        # Do not create a commission that cannot be valued in the ZAR payout currency.
+        return None
+
+    commission_zar = (commission * fx_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
     entry = CreatorCommissionLedger(
         creator_id=creator.id,
         referred_account_id=transaction.account_id,
@@ -210,6 +262,8 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
         captured_amount=captured,
         commission_amount=commission,
         currency=(transaction.currency or "ZAR").upper(),
+        fx_rate_to_zar=fx_rate,
+        commission_amount_zar=commission_zar,
         status="available",
         description=f"Referral commission for payment cycle {completed_count}",
     )
@@ -311,8 +365,8 @@ def creator_dashboard(db: Session, account_id):
     ).first()
 
     totals = db.query(
-        CreatorCommissionLedger.currency,
-        func.coalesce(func.sum(CreatorCommissionLedger.commission_amount), 0),
+        func.literal_column("'ZAR'"),
+        func.coalesce(func.sum(CreatorCommissionLedger.commission_amount_zar), 0),
     ).filter(
         CreatorCommissionLedger.creator_id == creator.id,
         CreatorCommissionLedger.status == "available",

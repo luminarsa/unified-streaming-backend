@@ -175,7 +175,7 @@ def approve_creator_application(
     db.add(CreatorBenefitPeriod(
         creator_id=creator.id,
         subscription_id=subscription.id,
-        period_start=now,
+        period_start=benefit_start,
         period_end=benefit_end,
     ))
 
@@ -274,6 +274,20 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
 def process_creator_benefit_renewals(db: Session) -> dict:
     """Process due 30-day creator benefit periods; safe to run repeatedly."""
     now = datetime.now(timezone.utc)
+
+    # Activate queued complimentary subscriptions only when their start date arrives.
+    queued = db.query(CreatorBenefitPeriod).filter(
+        CreatorBenefitPeriod.period_start <= now,
+        CreatorBenefitPeriod.period_end > now,
+        CreatorBenefitPeriod.processed_at.is_(None),
+    ).all()
+    for queued_period in queued:
+        queued_subscription = db.query(Subscription).filter(
+            Subscription.id == queued_period.subscription_id
+        ).first() if queued_period.subscription_id else None
+        if queued_subscription and queued_subscription.status == "pending":
+            queued_subscription.status = "active"
+
     due_periods = db.query(CreatorBenefitPeriod).filter(
         CreatorBenefitPeriod.period_end <= now,
         CreatorBenefitPeriod.processed_at.is_(None),
@@ -364,13 +378,12 @@ def creator_dashboard(db: Session, account_id):
         CreatorReferralCode.is_active.is_(True),
     ).first()
 
-    totals = db.query(
-        func.literal_column("'ZAR'"),
-        func.coalesce(func.sum(CreatorCommissionLedger.commission_amount_zar), 0),
+    available_zar = db.query(
+        func.coalesce(func.sum(CreatorCommissionLedger.commission_amount_zar), 0)
     ).filter(
         CreatorCommissionLedger.creator_id == creator.id,
         CreatorCommissionLedger.status == "available",
-    ).group_by(CreatorCommissionLedger.currency).all()
+    ).scalar() or Decimal("0.00")
 
     referrals = db.query(func.count(ReferralAttribution.id)).filter(
         ReferralAttribution.creator_id == creator.id
@@ -390,9 +403,7 @@ def creator_dashboard(db: Session, account_id):
         "referral_code": code.code if code else None,
         "referral_count": referrals,
         "commissioned_customer_count": paid_referrals,
-        "available_commission_by_currency": {
-            currency: str(amount) for currency, amount in totals
-        },
+        "available_commission_zar": str(available_zar),
         "benefit_period": {
             "start": current_benefit.period_start.isoformat(),
             "end": current_benefit.period_end.isoformat(),
@@ -402,3 +413,131 @@ def creator_dashboard(db: Session, account_id):
             "streams": 2,
         } if current_benefit else None,
     }
+
+
+def prepare_weekly_payout_batch(db: Session, batch_key: str, period_start, period_end):
+    """Internal payout preparation. Only ZAR-equivalent commission balances are eligible."""
+    from app.models.creator_program import CreatorPayoutBatch, CreatorPayoutItem, CreatorPayoutAllocation
+
+    existing = db.query(CreatorPayoutBatch).filter(
+        CreatorPayoutBatch.batch_key == batch_key
+    ).first()
+    if existing:
+        return existing
+
+    batch = CreatorPayoutBatch(
+        batch_key=batch_key,
+        period_start=period_start,
+        period_end=period_end,
+        status="prepared",
+    )
+    db.add(batch)
+    db.flush()
+
+    creators = db.query(CreatorProfile).filter(CreatorProfile.status == "approved").all()
+    for creator in creators:
+        entries = db.query(CreatorCommissionLedger).filter(
+            CreatorCommissionLedger.creator_id == creator.id,
+            CreatorCommissionLedger.status == "available",
+        ).with_for_update(skip_locked=True).all()
+
+        total_zar = sum(
+            (Decimal(str(entry.commission_amount_zar)) for entry in entries),
+            Decimal("0.00"),
+        ).quantize(Decimal("0.01"))
+
+        if total_zar < Decimal("100.00"):
+            continue
+
+        item = CreatorPayoutItem(
+            batch_id=batch.id,
+            creator_id=creator.id,
+            amount=total_zar,
+            currency="ZAR",
+            status="reserved",
+        )
+        db.add(item)
+        db.flush()
+
+        for entry in entries:
+            allocation_amount = Decimal(str(entry.commission_amount_zar))
+            if allocation_amount <= 0:
+                continue
+            db.add(CreatorPayoutAllocation(
+                payout_item_id=item.id,
+                commission_entry_id=entry.id,
+                amount=allocation_amount,
+            ))
+            entry.status = "reserved"
+
+    db.commit()
+    db.refresh(batch)
+    return batch
+
+
+def mark_creator_payout_paid(db: Session, payout_item_id, payout_method: str, payout_reference: str):
+    """Internal confirmation function; expose only after administrator authorization exists."""
+    from app.models.creator_program import CreatorPayoutItem, CreatorPayoutAllocation
+
+    item = db.query(CreatorPayoutItem).filter(
+        CreatorPayoutItem.id == payout_item_id
+    ).with_for_update().first()
+    if not item or item.status != "reserved":
+        raise ValueError("Reserved creator payout item was not found.")
+
+    if payout_method not in ("payshap", "capitec", "eft"):
+        raise ValueError("Unsupported creator payout method.")
+    if not payout_reference or not payout_reference.strip():
+        raise ValueError("A payout reference is required.")
+
+    allocations = db.query(CreatorPayoutAllocation).filter(
+        CreatorPayoutAllocation.payout_item_id == item.id
+    ).all()
+    for allocation in allocations:
+        entry = db.query(CreatorCommissionLedger).filter(
+            CreatorCommissionLedger.id == allocation.commission_entry_id
+        ).with_for_update().first()
+        if entry and entry.status == "reserved":
+            entry.status = "paid"
+
+    item.status = "paid"
+    item.payout_method = payout_method
+    item.payout_reference = payout_reference.strip()
+    item.paid_at = datetime.now(timezone.utc)
+
+    db.add(CreatorAuditLog(
+        creator_id=item.creator_id,
+        action="creator_payout_paid",
+        details={"payout_item_id": str(item.id), "amount": str(item.amount), "currency": item.currency, "method": payout_method, "reference": payout_reference.strip()},
+    ))
+    db.commit()
+    return item
+
+
+def export_creator_payout_batch_csv(db: Session, batch_id) -> str:
+    import csv
+    import io
+    from app.models.creator_program import CreatorPayoutBatch, CreatorPayoutItem
+
+    batch = db.query(CreatorPayoutBatch).filter(CreatorPayoutBatch.id == batch_id).first()
+    if not batch:
+        raise ValueError("Creator payout batch was not found.")
+
+    rows = db.query(CreatorPayoutItem, CreatorProfile, Account).join(
+        CreatorProfile, CreatorProfile.id == CreatorPayoutItem.creator_id
+    ).join(
+        Account, Account.id == CreatorProfile.account_id
+    ).filter(CreatorPayoutItem.batch_id == batch.id).all()
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["creator_id", "email", "amount", "currency", "payout_method", "payout_reference", "status"])
+    for item, creator, account in rows:
+        writer.writerow([str(creator.id), account.email, str(item.amount), item.currency, item.payout_method or "", item.payout_reference or "", item.status])
+
+    if batch.status == "prepared":
+        batch.status = "exported"
+        batch.exported_at = datetime.now(timezone.utc)
+        db.commit()
+
+    return output.getvalue()

@@ -594,15 +594,15 @@ def creator_dashboard(db: Session, account_id):
         CreatorReferralCode.is_active.is_(True),
     ).first()
 
-    available_zar = db.query(
-        func.coalesce(func.sum(CreatorCommissionLedger.commission_amount_zar), 0)
+    available_usd = db.query(
+        func.coalesce(func.sum(CreatorCommissionLedger.commission_amount), 0)
     ).filter(
         CreatorCommissionLedger.creator_id == creator.id,
         CreatorCommissionLedger.status == "available",
     ).scalar() or Decimal("0.00")
 
-    pending_zar = db.query(
-        func.coalesce(func.sum(CreatorCommissionLedger.commission_amount_zar), 0)
+    pending_usd = db.query(
+        func.coalesce(func.sum(CreatorCommissionLedger.commission_amount), 0)
     ).filter(
         CreatorCommissionLedger.creator_id == creator.id,
         CreatorCommissionLedger.status == "pending",
@@ -658,8 +658,8 @@ def creator_dashboard(db: Session, account_id):
         "referral_code": code.code if code else None,
         "referral_count": referrals,
         "commissioned_customer_count": paid_referrals,
-        "available_commission_zar": str(available_zar),
-        "pending_commission_zar": str(pending_zar),
+        "available_commission_usd": str(available_usd),
+        "pending_commission_usd": str(pending_usd),
         "reserved_commission_zar": str(reserved_zar),
         "paid_commission_zar": str(paid_zar),
         "recovery_balance_zar": str(creator.debt_balance_zar or Decimal("0.00")),

@@ -126,6 +126,7 @@ class CreatorPayoutBatch(Base):
     period_start = Column(DateTime(timezone=True), nullable=False)
     period_end = Column(DateTime(timezone=True), nullable=False)
     status = Column(String(20), nullable=False, default="prepared", server_default="prepared")
+    usd_to_zar_rate = Column(Numeric(18, 8), nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     exported_at = Column(DateTime(timezone=True))
     completed_at = Column(DateTime(timezone=True))

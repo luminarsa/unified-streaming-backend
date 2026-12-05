@@ -36,6 +36,7 @@ class CreatorProfile(Base):
     approved_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     suspended_at = Column(DateTime(timezone=True))
     terminated_at = Column(DateTime(timezone=True))
+    debt_balance_zar = Column(Numeric(12, 2), nullable=False, default=0, server_default="0")
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
 
@@ -92,7 +93,7 @@ class CreatorCommissionLedger(Base):
         CheckConstraint("cycle_number BETWEEN 1 AND 3", name="ck_creator_commission_cycle"),
         CheckConstraint("commission_rate >= 0 AND commission_rate <= 1", name="ck_creator_commission_rate"),
         CheckConstraint("captured_amount >= 0 AND commission_amount >= 0", name="ck_creator_commission_amounts"),
-        CheckConstraint("status IN ('pending','available','reserved','paid','reversed')", name="ck_creator_commission_status"),
+        CheckConstraint("status IN ('pending','available','reserved','paid','reversed','offset')", name="ck_creator_commission_status"),
     )
 
 

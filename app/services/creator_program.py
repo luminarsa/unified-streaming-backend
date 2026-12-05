@@ -228,13 +228,14 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
 
     rates = {1: Decimal("0.20"), 2: Decimal("0.15"), 3: Decimal("0.10")}
     rate = rates[completed_count]
-    captured = Decimal(str(transaction.amount)).quantize(Decimal("0.01"))
-    commission = (captured * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-
     from app.models.commercial import Card2CryptoPayment
     card_payment = db.query(Card2CryptoPayment).filter(
         Card2CryptoPayment.payment_transaction_id == transaction.id
     ).first()
+    captured_value = card_payment.value_coin if card_payment and card_payment.value_coin is not None else transaction.amount
+    captured = Decimal(str(captured_value)).quantize(Decimal("0.01"))
+    commission = (captured * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
     subscription = db.query(Subscription).filter(
         Subscription.id == transaction.subscription_id
     ).first()
@@ -526,6 +527,15 @@ def mark_creator_payout_paid(db: Session, payout_item_id, payout_method: str, pa
         action="creator_payout_paid",
         details={"payout_item_id": str(item.id), "amount": str(item.amount), "currency": item.currency, "method": payout_method, "reference": payout_reference.strip()},
     ))
+    batch = db.query(CreatorPayoutBatch).filter(CreatorPayoutBatch.id == item.batch_id).first()
+    remaining = db.query(CreatorPayoutItem).filter(
+        CreatorPayoutItem.batch_id == item.batch_id,
+        CreatorPayoutItem.status == "reserved",
+    ).count()
+    if batch and remaining == 0:
+        batch.status = "completed"
+        batch.completed_at = datetime.now(timezone.utc)
+
     db.commit()
     return item
 
@@ -580,6 +590,34 @@ def reverse_creator_commission(db: Session, payment_transaction_id, reason: str)
         return None
     if original.status == "reversed":
         return original
+
+    # If the commission has not yet been paid, remove it from its reserved payout.
+    if original.status == "reserved":
+        from app.models.creator_program import CreatorPayoutAllocation, CreatorPayoutItem
+        allocation = db.query(CreatorPayoutAllocation).filter(
+            CreatorPayoutAllocation.commission_entry_id == original.id
+        ).first()
+        if allocation:
+            item = db.query(CreatorPayoutItem).filter(
+                CreatorPayoutItem.id == allocation.payout_item_id
+            ).with_for_update().first()
+            if item:
+                new_amount = Decimal(str(item.amount)) - Decimal(str(allocation.amount))
+                db.delete(allocation)
+                if new_amount < Decimal("100.00"):
+                    item.status = "cancelled"
+                    remaining_allocations = db.query(CreatorPayoutAllocation).filter(
+                        CreatorPayoutAllocation.payout_item_id == item.id
+                    ).all()
+                    for other_allocation in remaining_allocations:
+                        other_entry = db.query(CreatorCommissionLedger).filter(
+                            CreatorCommissionLedger.id == other_allocation.commission_entry_id
+                        ).first()
+                        if other_entry and other_entry.status == "reserved":
+                            other_entry.status = "available"
+                        db.delete(other_allocation)
+                else:
+                    item.amount = new_amount
 
     original.status = "reversed"
     reversal = CreatorCommissionLedger(
@@ -661,3 +699,55 @@ def save_creator_payout_details(
     ))
     db.commit()
     return {"saved": True, "payout_method": payout_method}
+
+
+def reject_creator_application(db: Session, application_id, reviewer_account_id, review_notes: str | None = None):
+    """Internal administrator integration point; do not expose before admin authorization exists."""
+    application = db.query(CreatorApplication).filter(
+        CreatorApplication.id == application_id,
+        CreatorApplication.status == "pending",
+    ).with_for_update().first()
+    if not application:
+        raise ValueError("Pending creator application was not found.")
+
+    application.status = "rejected"
+    application.reviewed_by_account_id = reviewer_account_id
+    application.reviewed_at = datetime.now(timezone.utc)
+    application.review_notes = (review_notes or "").strip() or None
+
+    db.add(CreatorAuditLog(
+        account_id=application.account_id,
+        action="creator_application_rejected",
+        details={"application_id": str(application.id), "review_notes": application.review_notes},
+    ))
+    db.commit()
+    return application
+
+
+def suspend_creator(db: Session, creator_id, reason: str):
+    """Internal administrator integration point; existing earned ledger history is preserved."""
+    creator = db.query(CreatorProfile).filter(
+        CreatorProfile.id == creator_id
+    ).with_for_update().first()
+    if not creator:
+        raise ValueError("Creator profile was not found.")
+
+    creator.status = "suspended"
+    creator.suspended_at = datetime.now(timezone.utc)
+
+    codes = db.query(CreatorReferralCode).filter(
+        CreatorReferralCode.creator_id == creator.id,
+        CreatorReferralCode.is_active.is_(True),
+    ).all()
+    for code in codes:
+        code.is_active = False
+        code.deactivated_at = datetime.now(timezone.utc)
+
+    db.add(CreatorAuditLog(
+        creator_id=creator.id,
+        account_id=creator.account_id,
+        action="creator_suspended",
+        details={"reason": reason},
+    ))
+    db.commit()
+    return creator

@@ -244,7 +244,7 @@ def approve_creator_application(
             f"Your referral code: {code}\n"
             f"Your referred customers receive 10% off their first invoice.\n"
             f"Your commission rates are 20% on payment cycle 1, 15% on cycle 2, "
-            f"and 10% on cycle 3.\n"
+            f"and 10% on cycle 3, calculated from the captured USD payment amount.\n"
             f"Your complimentary HOUSEHOLD_PLUS access includes 2 streams for 30 days. "
             f"It renews for another 30 days when you bring at least 2 new paid customers "
             f"during each benefit period.\n"
@@ -658,6 +658,7 @@ def creator_dashboard(db: Session, account_id):
         "referral_code": code.code if code else None,
         "referral_count": referrals,
         "commissioned_customer_count": paid_referrals,
+        "commission_currency": "USD",
         "available_commission_usd": str(available_usd),
         "pending_commission_usd": str(pending_usd),
         "reserved_commission_zar": str(reserved_zar),

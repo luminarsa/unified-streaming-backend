@@ -356,11 +356,15 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
         Card2CryptoPayment.payment_transaction_id == transaction.id
     ).first()
 
-    # The Lumina transaction amount is the captured subscription value in
-    # its fiat billing currency (USD for Card2Crypto), after any discount.
-    # value_coin is the number of USDC/USDT tokens received, not a currency
-    # amount to use for a USD-denominated commission.
-    captured = Decimal(str(transaction.amount)).quantize(Decimal("0.01"))
+    # Card2Crypto is restricted to USDC/USDT on Polygon. The callback's
+    # value_coin is the actual stablecoin amount received, numerically USD-pegged.
+    # Use it as the captured amount; for PayPal use the verified invoice amount.
+    captured_value = (
+        card_payment.value_coin
+        if card_payment and card_payment.value_coin is not None
+        else transaction.amount
+    )
+    captured = Decimal(str(captured_value)).quantize(Decimal("0.01"))
 
     subscription = db.query(Subscription).filter(
         Subscription.id == transaction.subscription_id

@@ -27,7 +27,8 @@ class Plan(Base):
     code = Column(String(40), nullable=False, unique=True)
     name = Column(String(80), nullable=False)
 
-    # Store prices in cents: R100.00 = 10000
+    # Customer-facing ZAR display price only; 100 minor units = R1.00.
+    # Checkout and creator commission calculations use paypal_price in USD.
     price_minor = Column(Numeric, nullable=False)
     currency = Column(String(3), default="ZAR", nullable=False)
     paypal_price = Column(Numeric(10, 2))
@@ -104,7 +105,8 @@ class Card2CryptoPayment(Base):
     # Authentication for the callback URL.
     callback_token_hash = Column(String(64), nullable=False)
 
-    # Original ZAR price and USD conversion.
+    # ZAR display snapshot and USD checkout amount. exchange_rate is the
+    # display-price ratio only; it is not used to calculate charges or commissions.
     zar_amount = Column(Numeric(12, 2), nullable=False)
     usd_amount = Column(Numeric(12, 2), nullable=False)
     exchange_rate = Column(Numeric(18, 8), nullable=False)

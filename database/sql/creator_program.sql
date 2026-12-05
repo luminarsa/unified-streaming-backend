@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS creator_applications (
 );
 CREATE INDEX IF NOT EXISTS ix_creator_applications_account_id ON creator_applications(account_id);
 CREATE INDEX IF NOT EXISTS ix_creator_applications_status ON creator_applications(status);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_creator_pending_application ON creator_applications(account_id) WHERE status = 'pending';
 
 CREATE TABLE IF NOT EXISTS creator_profiles (
     id UUID PRIMARY KEY,

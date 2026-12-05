@@ -26,17 +26,21 @@ class PaymentCreationError(Exception):
 
 def get_plan_paypal_price(plan: Plan) -> Decimal:
     """
-    Prefer paypal_price when configured.
-    Otherwise, convert price_minor from cents to a normal amount.
+    USD is the source price of truth for checkout.
+    price_minor is only the ZAR display price and is never a checkout fallback.
     """
 
     try:
-        if plan.paypal_price is not None:
-            amount = Decimal(str(plan.paypal_price))
-        else:
-            amount = Decimal(str(plan.price_minor)) / Decimal("100")
+        if plan.paypal_price is None:
+            raise PaymentCreationError(
+                "This plan does not have a USD checkout price configured."
+            )
+        if (plan.paypal_currency or "").upper() != "USD":
+            raise PaymentCreationError(
+                "Subscription checkout requires the plan's USD price."
+            )
 
-        amount = amount.quantize(Decimal("0.01"))
+        amount = Decimal(str(plan.paypal_price)).quantize(Decimal("0.01"))
 
     except (InvalidOperation, TypeError, ValueError):
         raise PaymentCreationError(
@@ -424,22 +428,10 @@ async def create_subscription_payment(
 
     gross_amount = get_plan_paypal_price(plan)
 
-    currency = (
-        plan.paypal_currency
-        if plan.paypal_currency
-        else plan.currency
-    )
-
-    if not currency:
+    currency = (plan.paypal_currency or "").upper()
+    if currency != "USD":
         raise PaymentCreationError(
-            "The selected plan does not have a currency configured."
-        )
-
-    currency = currency.upper()
-
-    if len(currency) != 3:
-        raise PaymentCreationError(
-            "The plan has an invalid currency."
+            "Subscription checkout requires a plan configured with USD pricing."
         )
 
     # Apply the creator's one-time discount to the first paid invoice only.

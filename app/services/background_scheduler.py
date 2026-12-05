@@ -1,6 +1,8 @@
 
 import asyncio
 import logging
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from app.db.session import SessionLocal
 
@@ -10,6 +12,10 @@ from app.services.paypal_reconciliation.reconciliation_runner import (
 
 from app.services.subscription_expiration import (
     expire_due_subscriptions,
+)
+from app.services.creator_program import (
+    process_creator_benefit_renewals,
+    prepare_weekly_payout_batch,
 )
 
 
@@ -120,6 +126,58 @@ async def subscription_expiration_loop():
 
 
 # ---------------------------------------------------------
+# CREATOR BENEFIT RENEWAL LOOP
+# ---------------------------------------------------------
+
+async def creator_benefit_loop():
+    while True:
+        db = SessionLocal()
+        try:
+            result = process_creator_benefit_renewals(db)
+            logger.info("Creator benefit processing: %s", result)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            db.rollback()
+            logger.exception("Creator benefit processing failed.")
+        finally:
+            db.close()
+        await asyncio.sleep(60)
+
+
+# ---------------------------------------------------------
+# WEEKLY CREATOR PAYOUT BATCH LOOP
+# ---------------------------------------------------------
+
+async def creator_payout_loop():
+    """Create one idempotent payout batch every Friday after 17:00 SAST."""
+    sast = ZoneInfo("Africa/Johannesburg")
+    while True:
+        now = datetime.now(sast)
+        if now.weekday() == 4 and (now.hour, now.minute) >= (17, 0):
+            batch_key = "creator-payout-" + now.strftime("%Y-%m-%d")
+            db = SessionLocal()
+            try:
+                end = now.astimezone(timezone.utc)
+                start = (now - timedelta(days=7)).astimezone(timezone.utc)
+                batch = prepare_weekly_payout_batch(
+                    db=db,
+                    batch_key=batch_key,
+                    period_start=start,
+                    period_end=end,
+                )
+                logger.info("Creator payout batch prepared: %s", batch.id)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                db.rollback()
+                logger.exception("Creator payout batch preparation failed.")
+            finally:
+                db.close()
+        await asyncio.sleep(60)
+
+
+# ---------------------------------------------------------
 # START BACKGROUND JOBS
 # ---------------------------------------------------------
 
@@ -136,6 +194,14 @@ def start_background_jobs() -> list[asyncio.Task]:
         asyncio.create_task(
             subscription_expiration_loop(),
             name="subscription_expiration",
+        ),
+        asyncio.create_task(
+            creator_benefit_loop(),
+            name="creator_benefits",
+        ),
+        asyncio.create_task(
+            creator_payout_loop(),
+            name="creator_payouts",
         ),
     ]
 

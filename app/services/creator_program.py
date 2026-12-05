@@ -920,3 +920,41 @@ def suspend_creator(db: Session, creator_id, reason: str, actor_account_id=None)
     ))
     db.commit()
     return creator
+
+
+def list_pending_creator_applications(db: Session):
+    """Internal administrator integration point."""
+    return db.query(CreatorApplication).filter(
+        CreatorApplication.status == "pending"
+    ).order_by(CreatorApplication.created_at.asc()).all()
+
+
+def cancel_creator_payout_item(db: Session, payout_item_id, reason: str, actor_account_id=None):
+    """Release reserved commissions when a manual bank/PayShap payout fails."""
+    item = db.query(CreatorPayoutItem).filter(
+        CreatorPayoutItem.id == payout_item_id
+    ).with_for_update().first()
+    if not item or item.status != "reserved":
+        raise ValueError("Reserved creator payout item was not found.")
+
+    allocations = db.query(CreatorPayoutAllocation).filter(
+        CreatorPayoutAllocation.payout_item_id == item.id
+    ).all()
+    for allocation in allocations:
+        entry = db.query(CreatorCommissionLedger).filter(
+            CreatorCommissionLedger.id == allocation.commission_entry_id
+        ).with_for_update().first()
+        if entry and entry.status == "reserved":
+            entry.status = "available"
+        db.delete(allocation)
+
+    item.status = "failed"
+    item.failure_reason = (reason or "Payout failed")[:2000]
+    db.add(CreatorAuditLog(
+        creator_id=item.creator_id,
+        account_id=actor_account_id,
+        action="creator_payout_failed",
+        details={"payout_item_id": str(item.id), "reason": item.failure_reason},
+    ))
+    db.commit()
+    return item

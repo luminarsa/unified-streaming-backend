@@ -1,4 +1,5 @@
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 
@@ -7,6 +8,37 @@ from app.services.creator_program import (
     normalize_code,
 )
 from app.services.pricing import minor_units_to_major
+from app.services.payment_creation import get_plan_paypal_price, PaymentCreationError
+
+
+
+def test_checkout_uses_usd_paypal_price_not_zar_display_price():
+    plan = SimpleNamespace(
+        paypal_price=Decimal("12.50"),
+        paypal_currency="USD",
+        price_minor=Decimal("25000"),
+    )
+    assert get_plan_paypal_price(plan) == Decimal("12.50")
+
+
+def test_checkout_rejects_missing_usd_price_instead_of_falling_back_to_zar():
+    plan = SimpleNamespace(
+        paypal_price=None,
+        paypal_currency=None,
+        price_minor=Decimal("25000"),
+    )
+    with pytest.raises(PaymentCreationError):
+        get_plan_paypal_price(plan)
+
+
+def test_checkout_rejects_non_usd_paypal_price():
+    plan = SimpleNamespace(
+        paypal_price=Decimal("250.00"),
+        paypal_currency="ZAR",
+        price_minor=Decimal("25000"),
+    )
+    with pytest.raises(PaymentCreationError):
+        get_plan_paypal_price(plan)
 
 
 def test_referral_code_normalization():

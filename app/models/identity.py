@@ -54,7 +54,7 @@ class Account(Base):
     email_verified_at = Column(DateTime(timezone=True))
 
     # Referral code supplied during registration.
-    referral_code_used = Column(String(15))
+    referral_code_used = Column(String(30))
     # Hashed Profile Lock PIN.
     # NULL means the account has not configured a Profile Lock PIN.
     profile_lock_pin_hash = Column(

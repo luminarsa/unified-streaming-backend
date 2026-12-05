@@ -74,7 +74,7 @@ class CreatorCommissionLedger(Base):
     creator_id = Column(UUID(as_uuid=True), ForeignKey("creator_profiles.id", ondelete="RESTRICT"), nullable=False, index=True)
     referred_account_id = Column(UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="RESTRICT"), nullable=False, index=True)
     referral_attribution_id = Column(UUID(as_uuid=True), ForeignKey("referral_attributions.id", ondelete="RESTRICT"), nullable=False)
-    payment_transaction_id = Column(UUID(as_uuid=True), ForeignKey("payment_transactions.id", ondelete="RESTRICT"), nullable=False, unique=True)
+    payment_transaction_id = Column(UUID(as_uuid=True), ForeignKey("payment_transactions.id", ondelete="RESTRICT"), nullable=True, unique=True)
     cycle_number = Column(Integer, nullable=False)
     commission_rate = Column(Numeric(6, 4), nullable=False)
     captured_amount = Column(Numeric(12, 2), nullable=False)

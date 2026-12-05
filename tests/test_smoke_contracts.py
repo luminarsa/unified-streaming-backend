@@ -1,11 +1,25 @@
-from app.schemas.platform import ContentCard, SliderSection
+from uuid import uuid4
 
-def test_content_card_contract():
-    card = ContentCard(tmdb_id=123, media_type="movie", title="Example", genre_ids=[28])
-    assert card.tmdb_id == 123
-    assert card.media_type == "movie"
+from app.schemas.platform import PlatformCreate, SliderCreate
 
-def test_empty_slider_is_valid():
-    section = SliderSection(key="continue_watching", title="Continue Watching", items=[])
-    assert section.items == []
-    assert section.has_more is False
+
+def test_platform_create_contract():
+    platform = PlatformCreate(
+        name="Example Streaming",
+        slug="example-streaming",
+    )
+    assert platform.name == "Example Streaming"
+    assert platform.supports_movies is True
+    assert platform.supports_live_tv is False
+
+
+def test_slider_create_contract():
+    slider = SliderCreate(
+        platform_id=uuid4(),
+        key="trending_now",
+        title="Trending Now",
+        strategy="trending",
+    )
+    assert slider.media_scope == "mixed"
+    assert slider.page_size == 25
+    assert slider.enabled is True

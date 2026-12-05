@@ -501,6 +501,7 @@ def creator_dashboard(db: Session, account_id):
         "available_commission_zar": str(available_zar),
         "reserved_commission_zar": str(reserved_zar),
         "paid_commission_zar": str(paid_zar),
+        "recovery_balance_zar": str(creator.debt_balance_zar or Decimal("0.00")),
         "payout_details_configured": payout_profile is not None,
         "payout_method": payout_profile.payout_method if payout_profile else None,
         "recent_commissions": [
@@ -570,20 +571,48 @@ def prepare_weekly_payout_batch(db: Session, batch_key: str, period_start, perio
             Decimal("0.00"),
         ).quantize(Decimal("0.01"))
 
-        if total_zar < Decimal("100.00"):
+        debt = Decimal(str(creator.debt_balance_zar or 0)).quantize(Decimal("0.01"))
+        payout_total = (total_zar - debt).quantize(Decimal("0.01"))
+        if payout_total < Decimal("100.00"):
             continue
 
         payout_profile = db.query(CreatorPayoutProfile).filter(
             CreatorPayoutProfile.creator_id == creator.id
         ).first()
         if not payout_profile:
-            # No verified payout destination: keep the commission available.
+            # No saved payout destination: keep commissions available and debt unchanged.
+            continue
+
+        remaining_debt = debt
+        allocations = []
+        for entry in entries:
+            entry_amount = Decimal(str(entry.commission_amount_zar)).quantize(Decimal("0.01"))
+            if entry_amount <= 0:
+                continue
+            if remaining_debt >= entry_amount:
+                remaining_debt -= entry_amount
+                entry.status = "offset"
+                continue
+
+            net_allocation = (entry_amount - remaining_debt).quantize(Decimal("0.01"))
+            remaining_debt = Decimal("0.00")
+            entry.status = "reserved"
+            allocations.append((entry, net_allocation))
+
+        creator.debt_balance_zar = remaining_debt
+        actual_payout_total = sum((amount for _, amount in allocations), Decimal("0.00")).quantize(Decimal("0.01"))
+        if actual_payout_total < Decimal("100.00"):
+            # Defensive guard: leave the creator balance untouched if rounding prevents eligibility.
+            creator.debt_balance_zar = debt
+            for entry in entries:
+                if entry.status in ("offset", "reserved"):
+                    entry.status = "available"
             continue
 
         item = CreatorPayoutItem(
             batch_id=batch.id,
             creator_id=creator.id,
-            amount=total_zar,
+            amount=actual_payout_total,
             currency="ZAR",
             payout_method=payout_profile.payout_method,
             status="reserved",
@@ -591,16 +620,12 @@ def prepare_weekly_payout_batch(db: Session, batch_key: str, period_start, perio
         db.add(item)
         db.flush()
 
-        for entry in entries:
-            allocation_amount = Decimal(str(entry.commission_amount_zar))
-            if allocation_amount <= 0:
-                continue
+        for entry, allocation_amount in allocations:
             db.add(CreatorPayoutAllocation(
                 payout_item_id=item.id,
                 commission_entry_id=entry.id,
                 amount=allocation_amount,
             ))
-            entry.status = "reserved"
 
     db.commit()
     db.refresh(batch)
@@ -737,6 +762,16 @@ def reverse_creator_commission(db: Session, payment_transaction_id, reason: str)
                         db.delete(other_allocation)
                 else:
                     item.amount = new_amount
+
+    if original.status in ("paid", "offset"):
+        creator = db.query(CreatorProfile).filter(
+            CreatorProfile.id == original.creator_id
+        ).with_for_update().first()
+        if creator:
+            creator.debt_balance_zar = (
+                Decimal(str(creator.debt_balance_zar or 0))
+                + Decimal(str(original.commission_amount_zar))
+            ).quantize(Decimal("0.01"))
 
     original.status = "reversed"
     reversal = CreatorCommissionLedger(

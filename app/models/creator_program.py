@@ -42,6 +42,7 @@ class CreatorProfile(Base):
 
     __table_args__ = (
         CheckConstraint("status IN ('approved','suspended','terminated')", name="ck_creator_profile_status"),
+        CheckConstraint("debt_balance_zar >= 0", name="ck_creator_profile_debt_nonnegative"),
     )
 
 
@@ -144,6 +145,7 @@ class CreatorPayoutItem(Base):
     currency = Column(String(3), nullable=False)
     payout_method = Column(String(30))
     payout_reference = Column(String(200))
+    failure_reason = Column(Text)
     status = Column(String(20), nullable=False, default="reserved", server_default="reserved")
     paid_at = Column(DateTime(timezone=True))
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)

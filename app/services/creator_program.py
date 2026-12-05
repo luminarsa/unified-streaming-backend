@@ -322,8 +322,12 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
     card_payment = db.query(Card2CryptoPayment).filter(
         Card2CryptoPayment.payment_transaction_id == transaction.id
     ).first()
-    captured_value = card_payment.value_coin if card_payment and card_payment.value_coin is not None else transaction.amount
-    captured = Decimal(str(captured_value)).quantize(Decimal("0.01"))
+
+    # The Lumina transaction amount is the captured subscription value in
+    # its fiat billing currency (USD for Card2Crypto), after any discount.
+    # value_coin is the number of USDC/USDT tokens received, not a currency
+    # amount to use for a USD-denominated commission.
+    captured = Decimal(str(transaction.amount)).quantize(Decimal("0.01"))
     commission = (captured * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     subscription = db.query(Subscription).filter(
@@ -337,7 +341,7 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
         fx_rate = Decimal("1")
     elif plan and plan.paypal_price and plan.price_minor:
         # Lumina's configured plan ZAR/USD price pair is the invoice FX snapshot.
-        zar_list_price = Decimal(str(plan.price_minor)) / Decimal("1000")
+        zar_list_price = Decimal(str(plan.price_minor)) / Decimal("100")
         fx_rate = zar_list_price / Decimal(str(plan.paypal_price))
     else:
         # Do not create a commission that cannot be valued in the ZAR payout currency.

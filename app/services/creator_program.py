@@ -193,7 +193,7 @@ def approve_creator_application(
         Subscription.status == "active",
         Subscription.current_period_end.isnot(None),
         Subscription.current_period_end > now,
-        Subscription.provider != "creator_reward",
+        or_(Subscription.provider.is_(None), Subscription.provider != "creator_reward"),
     ).order_by(Subscription.current_period_end.desc()).first()
     benefit_start = paid_subscription.current_period_end if paid_subscription else now
     creator = CreatorProfile(account_id=application.account_id, status="approved", approved_at=now)
@@ -482,7 +482,7 @@ def process_creator_benefit_renewals(db: Session) -> dict:
             paid_subscription = db.query(Subscription).filter(
                 Subscription.account_id == queued_creator.account_id,
                 Subscription.status == "active",
-                Subscription.provider != "creator_reward",
+                or_(Subscription.provider.is_(None), Subscription.provider != "creator_reward"),
                 Subscription.current_period_end > now,
             ).order_by(Subscription.current_period_end.desc()).first()
 
@@ -517,7 +517,7 @@ def process_creator_benefit_renewals(db: Session) -> dict:
         paid_subscription = db.query(Subscription).filter(
             Subscription.account_id == creator.account_id,
             Subscription.status == "active",
-            Subscription.provider != "creator_reward",
+            or_(Subscription.provider.is_(None), Subscription.provider != "creator_reward"),
             Subscription.current_period_end > now,
         ).order_by(Subscription.current_period_end.desc()).first()
         if paid_subscription and defer_creator_benefit_for_paid_subscription(

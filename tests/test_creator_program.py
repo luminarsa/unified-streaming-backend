@@ -453,7 +453,7 @@ def test_referral_discount_is_ten_percent_of_first_usd_invoice():
     assert returned_attribution is attribution
 
 
-def test_referral_discount_is_not_repeated_after_first_discounted_invoice():
+def test_referral_discount_is_not_repeated_after_first_successful_payment():
     account_id = uuid4()
     attribution = SimpleNamespace(id=uuid4())
 
@@ -473,4 +473,29 @@ def test_referral_discount_is_not_repeated_after_first_discounted_invoice():
 
     assert amount == Decimal("13.27")
     assert discount == Decimal("0.00")
+    assert returned_attribution is attribution
+
+
+def test_abandoned_or_pending_discounted_invoice_does_not_consume_discount():
+    # A pending/abandoned invoice is not a successful payment, so the next
+    # checkout must still receive the 10% referral discount.
+    account_id = uuid4()
+    attribution = SimpleNamespace(id=uuid4())
+
+    db = MagicMock()
+    db.query.side_effect = [
+        _mock_query(first=attribution),
+        _mock_query(first=SimpleNamespace(id=account_id)),
+        _mock_query(first=None),
+    ]
+
+    amount, discount, returned_attribution = get_first_invoice_discount(
+        db=db,
+        account_id=account_id,
+        gross_amount=Decimal("13.27"),
+        currency="USD",
+    )
+
+    assert discount == Decimal("1.33")
+    assert amount == Decimal("11.94")
     assert returned_attribution is attribution

@@ -94,3 +94,231 @@ def test_plan_minor_units_convert_to_rand(minor_units, expected_zar):
 def test_plan_minor_units_reject_invalid_values():
     with pytest.raises(ValueError):
         minor_units_to_major("not-a-price")
+
+
+# Frontend-facing Creator Programme API contract tests.
+from datetime import datetime, timezone
+from uuid import uuid4
+from unittest.mock import MagicMock
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.api.v1 import creators as creators_api
+from app.api.v1.dependencies import get_current_account_id
+from app.db.session import get_db
+from app.services.creator_program import accrue_creator_commission
+
+
+def _creator_api_client():
+    app = FastAPI()
+    app.include_router(creators_api.router, prefix="/api/v1")
+    account_id = str(uuid4())
+    app.dependency_overrides[get_current_account_id] = lambda: account_id
+    app.dependency_overrides[get_db] = lambda: object()
+    return TestClient(app), account_id
+
+
+def test_creator_application_endpoint_returns_frontend_contract(monkeypatch):
+    client, account_id = _creator_api_client()
+    application_id = uuid4()
+    created_at = datetime(2026, 12, 5, tzinfo=timezone.utc)
+    captured = {}
+
+    def fake_apply_for_creator(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(
+            id=application_id,
+            status="pending",
+            created_at=created_at,
+        )
+
+    monkeypatch.setattr(creators_api, "apply_for_creator", fake_apply_for_creator)
+
+    response = client.post(
+        "/api/v1/creators/apply",
+        json={
+            "display_name": "Lumina Reviewer",
+            "promotion_description": "I create streaming reviews.",
+        },
+    )
+
+    assert response.status_code == 201
+    assert response.json()["success"] is True
+    assert response.json()["data"]["id"] == str(application_id)
+    assert response.json()["data"]["status"] == "pending"
+    assert captured["account_id"] == account_id
+    assert captured["display_name"] == "Lumina Reviewer"
+
+
+def test_creator_dashboard_endpoint_returns_service_data(monkeypatch):
+    client, account_id = _creator_api_client()
+    dashboard = {
+        "creator_status": "approved",
+        "referral_code": "LUMINA10",
+        "referral_count": 3,
+        "commission_currency": "USD",
+        "available_commission_usd": "18.00",
+        "pending_commission_usd": "0.00",
+    }
+    captured = {}
+
+    def fake_dashboard(db, requested_account_id):
+        captured["account_id"] = requested_account_id
+        return dashboard
+
+    monkeypatch.setattr(creators_api, "creator_dashboard", fake_dashboard)
+
+    response = client.get("/api/v1/creators/me")
+
+    assert response.status_code == 200
+    assert response.json() == {"success": True, "data": dashboard}
+    assert captured["account_id"] == account_id
+
+
+def test_creator_payout_details_endpoint_returns_frontend_contract(monkeypatch):
+    client, account_id = _creator_api_client()
+    captured = {}
+
+    def fake_save_creator_payout_details(**kwargs):
+        captured.update(kwargs)
+        return {"saved": True, "payout_method": "payshap"}
+
+    monkeypatch.setattr(
+        creators_api,
+        "save_creator_payout_details",
+        fake_save_creator_payout_details,
+    )
+
+    response = client.put(
+        "/api/v1/creators/payout-details",
+        json={
+            "payout_method": "payshap",
+            "account_holder_name": "Lumina Creator",
+            "payshap_phone": "+27821234567",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "success": True,
+        "data": {"saved": True, "payout_method": "payshap"},
+    }
+    assert captured["account_id"] == account_id
+    assert captured["payout_method"] == "payshap"
+
+
+def _mock_query(first=None, scalar=None):
+    query = MagicMock()
+    query.filter.return_value = query
+    query.with_for_update.return_value = query
+    query.first.return_value = first
+    query.scalar.return_value = scalar
+    return query
+
+
+@pytest.mark.parametrize(
+    ("paid_cycle_count", "expected_rate", "expected_commission"),
+    [
+        (1, Decimal("0.20"), Decimal("18.00")),
+        (2, Decimal("0.15"), Decimal("13.50")),
+        (3, Decimal("0.10"), Decimal("9.00")),
+    ],
+)
+def test_verified_payment_commission_is_linked_to_registration_attribution(
+    paid_cycle_count,
+    expected_rate,
+    expected_commission,
+):
+    account_id = uuid4()
+    creator_id = uuid4()
+    attribution_id = uuid4()
+    transaction_id = uuid4()
+    referral_code_id = uuid4()
+
+    attribution = SimpleNamespace(
+        id=attribution_id,
+        creator_id=creator_id,
+        referral_code_id=referral_code_id,
+        risk_flag=False,
+    )
+    creator = SimpleNamespace(id=creator_id, status="approved")
+    transaction = SimpleNamespace(
+        id=transaction_id,
+        account_id=account_id,
+        subscription_id=uuid4(),
+        transaction_type="initial",
+        status="completed",
+        currency="USD",
+        amount=Decimal("90.00"),
+    )
+
+    db = MagicMock()
+    db.query.side_effect = [
+        _mock_query(first=attribution),
+        _mock_query(first=creator),
+        _mock_query(first=None),
+        _mock_query(scalar=paid_cycle_count),
+        _mock_query(first=None),
+    ]
+
+    result = accrue_creator_commission(db, transaction)
+
+    assert result is not None
+    assert result.creator_id == creator_id
+    assert result.referral_attribution_id == attribution_id
+    assert result.referred_account_id == account_id
+    assert result.payment_transaction_id == transaction_id
+    assert result.cycle_number == paid_cycle_count
+    assert result.commission_rate == expected_rate
+    assert result.captured_amount == Decimal("90.00")
+    assert result.commission_amount == expected_commission
+    assert result.currency == "USD"
+    db.add.assert_called_once_with(result)
+
+
+def test_creator_commission_is_not_created_after_third_paid_subscription_cycle():
+    attribution = SimpleNamespace(
+        id=uuid4(),
+        creator_id=uuid4(),
+        risk_flag=False,
+    )
+    creator = SimpleNamespace(id=attribution.creator_id, status="approved")
+    transaction = SimpleNamespace(
+        id=uuid4(),
+        account_id=uuid4(),
+        subscription_id=uuid4(),
+        transaction_type="renewal",
+        status="completed",
+        currency="USD",
+        amount=Decimal("90.00"),
+    )
+
+    db = MagicMock()
+    db.query.side_effect = [
+        _mock_query(first=attribution),
+        _mock_query(first=creator),
+        _mock_query(first=None),
+        _mock_query(scalar=4),
+    ]
+
+    assert accrue_creator_commission(db, transaction) is None
+    db.add.assert_not_called()
+
+
+def test_creator_commission_is_not_created_for_unpaid_or_addon_transactions():
+    db = MagicMock()
+    unpaid = SimpleNamespace(
+        status="pending",
+        subscription_id=uuid4(),
+        transaction_type="initial",
+    )
+    addon = SimpleNamespace(
+        status="completed",
+        subscription_id=uuid4(),
+        transaction_type="addon",
+    )
+
+    assert accrue_creator_commission(db, unpaid) is None
+    assert accrue_creator_commission(db, addon) is None
+    db.query.assert_not_called()

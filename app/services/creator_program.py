@@ -587,7 +587,18 @@ def creator_dashboard(db: Session, account_id):
         application = db.query(CreatorApplication).filter(
             CreatorApplication.account_id == account_id
         ).order_by(CreatorApplication.created_at.desc()).first()
-        return {"creator_status": application.status if application else "not_applied"}
+
+        return {
+            "creator_status": application.status if application else "not_applied",
+            "application": {
+                "id": str(application.id),
+                "status": application.status,
+                "display_name": application.display_name,
+                "promotion_description": application.promotion_description,
+                "submitted_at": application.created_at.isoformat() if application.created_at else None,
+                "reviewed_at": application.reviewed_at.isoformat() if application.reviewed_at else None,
+            } if application else None,
+        }
 
     code = db.query(CreatorReferralCode).filter(
         CreatorReferralCode.creator_id == creator.id,

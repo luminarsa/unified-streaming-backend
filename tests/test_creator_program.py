@@ -163,6 +163,41 @@ def test_creator_application_endpoint_returns_frontend_contract(monkeypatch):
     ]
 
 
+def test_creator_application_requires_at_least_one_marketing_platform():
+    client, _ = _creator_api_client()
+    response = client.post(
+        "/api/v1/creators/apply",
+        json={"display_name": "Lumina Reviewer", "marketing_channels": []},
+    )
+    assert response.status_code == 422
+
+
+def test_creator_application_accepts_all_five_marketing_platforms(monkeypatch):
+    client, _ = _creator_api_client()
+    captured = {}
+
+    def fake_apply_for_creator(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(id=uuid4(), status="pending", created_at=datetime.now(timezone.utc))
+
+    monkeypatch.setattr(creators_api, "apply_for_creator", fake_apply_for_creator)
+    channels = [
+        {"platform": "tiktok", "platform_username": "@one", "followers": 100},
+        {"platform": "facebook", "platform_username": "one.page", "followers": 200},
+        {"platform": "instagram", "platform_username": "@one.ig", "followers": 300},
+        {"platform": "twitch", "platform_username": "one_live", "followers": 400},
+        {"platform": "kick", "platform_username": "onekick", "followers": 500},
+    ]
+
+    response = client.post(
+        "/api/v1/creators/apply",
+        json={"display_name": "Lumina Reviewer", "marketing_channels": channels},
+    )
+
+    assert response.status_code == 201
+    assert captured["marketing_channels"] == channels
+
+
 def test_creator_dashboard_endpoint_returns_service_data(monkeypatch):
     client, account_id = _creator_api_client()
     dashboard = {
@@ -220,7 +255,7 @@ def test_creator_payout_details_endpoint_returns_frontend_contract(monkeypatch):
     assert captured["payout_method"] == "payshap"
 
 
-def _mock_query(first=None, scalar=None):
+def _mock_query(first=None, scalar=None, all=None):
     query = MagicMock()
     query.filter.return_value = query
     query.join.return_value = query
@@ -228,7 +263,7 @@ def _mock_query(first=None, scalar=None):
     query.order_by.return_value = query
     query.first.return_value = first
     query.scalar.return_value = scalar
-    query.all.return_value = []
+    query.all.return_value = all if all is not None else []
     return query
 
 

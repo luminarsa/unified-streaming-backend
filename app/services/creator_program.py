@@ -56,8 +56,8 @@ def create_referral_attribution(db: Session, referred_account: Account, referral
     creator_account = db.query(Account).filter(Account.id == creator.account_id).first()
 
     same_email = referred_account.email.strip().lower() == creator_account.email.strip().lower()
-    referred_phone = (referred_account.phone_number or "").strip()
-    creator_phone = (creator_account.phone_number or "").strip()
+    referred_phone = re.sub(r"\D", "", referred_account.phone_number or "")
+    creator_phone = re.sub(r"\D", "", creator_account.phone_number or "")
     same_phone = bool(referred_phone and creator_phone and referred_phone == creator_phone)
 
     if same_email or same_phone:
@@ -352,15 +352,22 @@ def process_creator_benefit_renewals(db: Session) -> dict:
             period.processed_at = now
             continue
 
-        qualifying = db.query(func.count(func.distinct(ReferralAttribution.referred_account_id))).join(
-            PaymentTransaction,
-            PaymentTransaction.account_id == ReferralAttribution.referred_account_id,
+        first_paid = db.query(
+            PaymentTransaction.account_id.label("account_id"),
+            func.min(PaymentTransaction.completed_at).label("first_paid_at"),
+        ).filter(
+            PaymentTransaction.status == "completed",
+            PaymentTransaction.completed_at.isnot(None),
+            PaymentTransaction.transaction_type.in_(("initial", "renewal", "plan_change")),
+        ).group_by(PaymentTransaction.account_id).subquery()
+
+        qualifying = db.query(func.count(ReferralAttribution.id)).join(
+            first_paid,
+            first_paid.c.account_id == ReferralAttribution.referred_account_id,
         ).filter(
             ReferralAttribution.creator_id == creator.id,
-            PaymentTransaction.status == "completed",
-            PaymentTransaction.transaction_type == "initial",
-            PaymentTransaction.completed_at >= period.period_start,
-            PaymentTransaction.completed_at < period.period_end,
+            first_paid.c.first_paid_at >= period.period_start,
+            first_paid.c.first_paid_at < period.period_end,
         ).scalar() or 0
 
         period.qualifying_referrals = qualifying

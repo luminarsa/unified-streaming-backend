@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from app.models.identity import Account
 from app.models.commercial import Plan, Subscription
 from app.models.payment_transaction import PaymentTransaction
+from app.services.creator_program import get_first_invoice_discount
 
 
 logger = logging.getLogger(__name__)
@@ -421,7 +422,7 @@ async def create_subscription_payment(
             "The selected plan does not exist or is inactive."
         )
 
-    amount = get_plan_paypal_price(plan)
+    gross_amount = get_plan_paypal_price(plan)
 
     currency = (
         plan.paypal_currency
@@ -440,6 +441,14 @@ async def create_subscription_payment(
         raise PaymentCreationError(
             "The plan has an invalid currency."
         )
+
+    # Apply the creator's one-time discount to the first paid invoice only.
+    amount, discount_amount, attribution = get_first_invoice_discount(
+        db=db,
+        account_id=account.id,
+        gross_amount=gross_amount,
+        currency=currency,
+    )
 
     # -----------------------------------------------------
     # E. CREATE PENDING SUBSCRIPTION AND TRANSACTION
@@ -462,6 +471,9 @@ async def create_subscription_payment(
         provider="paypal",
         transaction_type="initial",
         amount=amount,
+        gross_amount=gross_amount,
+        discount_amount=discount_amount,
+        referral_attribution_id=attribution.id if attribution else None,
         currency=currency,
         status="pending",
     )

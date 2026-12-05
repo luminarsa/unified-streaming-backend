@@ -13,7 +13,7 @@ from app.models.payment_transaction import PaymentTransaction
 from app.models.creator_program import (
     CreatorApplication, CreatorProfile, CreatorReferralCode,
     ReferralAttribution, CreatorCommissionLedger, CreatorBenefitPeriod,
-    CreatorAuditLog
+    CreatorAuditLog, CreatorPayoutProfile
 )
 
 
@@ -449,11 +449,19 @@ def prepare_weekly_payout_batch(db: Session, batch_key: str, period_start, perio
         if total_zar < Decimal("100.00"):
             continue
 
+        payout_profile = db.query(CreatorPayoutProfile).filter(
+            CreatorPayoutProfile.creator_id == creator.id
+        ).first()
+        if not payout_profile:
+            # No verified payout destination: keep the commission available.
+            continue
+
         item = CreatorPayoutItem(
             batch_id=batch.id,
             creator_id=creator.id,
             amount=total_zar,
             currency="ZAR",
+            payout_method=payout_profile.payout_method,
             status="reserved",
         )
         db.add(item)
@@ -523,17 +531,29 @@ def export_creator_payout_batch_csv(db: Session, batch_id) -> str:
     if not batch:
         raise ValueError("Creator payout batch was not found.")
 
-    rows = db.query(CreatorPayoutItem, CreatorProfile, Account).join(
+    rows = db.query(CreatorPayoutItem, CreatorProfile, Account, CreatorPayoutProfile).join(
         CreatorProfile, CreatorProfile.id == CreatorPayoutItem.creator_id
     ).join(
         Account, Account.id == CreatorProfile.account_id
+    ).join(
+        CreatorPayoutProfile, CreatorPayoutProfile.creator_id == CreatorProfile.id
     ).filter(CreatorPayoutItem.batch_id == batch.id).all()
+
+    from app.services.payment_security import decrypt_payment_token
 
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["creator_id", "email", "amount", "currency", "payout_method", "payout_reference", "status"])
-    for item, creator, account in rows:
-        writer.writerow([str(creator.id), account.email, str(item.amount), item.currency, item.payout_method or "", item.payout_reference or "", item.status])
+    writer.writerow(["creator_id", "email", "amount", "currency", "payout_method", "account_holder", "bank_name", "account_number", "branch_code", "payshap_phone", "payout_reference", "status"])
+    for item, creator, account, payout_profile in rows:
+        account_number = decrypt_payment_token(payout_profile.account_number_encrypted) if payout_profile.account_number_encrypted else ""
+        payshap_phone = decrypt_payment_token(payout_profile.payshap_phone_encrypted) if payout_profile.payshap_phone_encrypted else ""
+        writer.writerow([
+            str(creator.id), account.email, str(item.amount), item.currency,
+            item.payout_method or "", payout_profile.account_holder_name,
+            payout_profile.bank_name or "", account_number,
+            payout_profile.branch_code or "", payshap_phone,
+            item.payout_reference or "", item.status
+        ])
 
     if batch.status == "prepared":
         batch.status = "exported"
@@ -578,3 +598,58 @@ def reverse_creator_commission(db: Session, payment_transaction_id, reason: str)
         details={"original_entry_id": str(original.id), "payment_transaction_id": str(payment_transaction_id), "reason": reason},
     ))
     return reversal
+
+
+def save_creator_payout_details(
+    db: Session,
+    account_id,
+    payout_method: str,
+    account_holder_name: str,
+    bank_name: str | None = None,
+    account_number: str | None = None,
+    branch_code: str | None = None,
+    payshap_phone: str | None = None,
+):
+    creator = db.query(CreatorProfile).filter(
+        CreatorProfile.account_id == account_id,
+        CreatorProfile.status == "approved",
+    ).first()
+    if not creator:
+        raise HTTPException(status_code=403, detail="Approved creator access is required.")
+
+    if payout_method not in ("payshap", "capitec", "eft"):
+        raise HTTPException(status_code=422, detail="Unsupported payout method.")
+
+    if not account_holder_name or not account_holder_name.strip():
+        raise HTTPException(status_code=422, detail="Account holder name is required.")
+
+    if payout_method == "payshap" and not payshap_phone:
+        raise HTTPException(status_code=422, detail="A PayShap phone number is required.")
+
+    if payout_method in ("capitec", "eft") and (not bank_name or not account_number):
+        raise HTTPException(status_code=422, detail="Bank name and account number are required.")
+
+    from app.services.payment_security import encrypt_payment_token
+
+    profile = db.query(CreatorPayoutProfile).filter(
+        CreatorPayoutProfile.creator_id == creator.id
+    ).first()
+    if not profile:
+        profile = CreatorPayoutProfile(creator_id=creator.id, payout_method=payout_method, account_holder_name=account_holder_name.strip())
+        db.add(profile)
+
+    profile.payout_method = payout_method
+    profile.account_holder_name = account_holder_name.strip()
+    profile.bank_name = bank_name.strip() if bank_name else None
+    profile.account_number_encrypted = encrypt_payment_token(account_number.strip()) if account_number else None
+    profile.branch_code = branch_code.strip() if branch_code else None
+    profile.payshap_phone_encrypted = encrypt_payment_token(payshap_phone.strip()) if payshap_phone else None
+
+    db.add(CreatorAuditLog(
+        creator_id=creator.id,
+        account_id=account_id,
+        action="creator_payout_details_updated",
+        details={"payout_method": payout_method},
+    ))
+    db.commit()
+    return {"saved": True, "payout_method": payout_method}

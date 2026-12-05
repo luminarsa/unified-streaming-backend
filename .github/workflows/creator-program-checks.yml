@@ -100,7 +100,19 @@ jobs:
                   SELECT table_name
                   FROM information_schema.tables
                   WHERE table_schema = 'public'
-                    AND table_name LIKE 'creator_%'
+                    AND table_name IN (
+                      'creator_applications',
+                      'creator_profiles',
+                      'creator_referral_codes',
+                      'referral_attributions',
+                      'creator_commission_ledger',
+                      'creator_benefit_periods',
+                      'creator_payout_batches',
+                      'creator_payout_items',
+                      'creator_payout_allocations',
+                      'creator_payout_profiles',
+                      'creator_audit_logs'
+                    )
                   """
               )
               creator_tables = {row[0] for row in cursor.fetchall()}
@@ -109,6 +121,7 @@ jobs:
                   "creator_applications",
                   "creator_profiles",
                   "creator_referral_codes",
+                  "referral_attributions",
                   "creator_commission_ledger",
                   "creator_benefit_periods",
                   "creator_payout_batches",

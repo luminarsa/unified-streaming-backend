@@ -88,16 +88,19 @@ jobs:
           marketing_migration = Path(
               "database/sql/creator_application_marketing_channels.sql"
           ).read_text(encoding="utf-8")
+          admin_migration = Path("database/sql/administration_auth.sql").read_text(encoding="utf-8")
 
           with connection.cursor() as cursor:
               cursor.execute(baseline_sql)
               cursor.execute(migration, prepare=False)
               cursor.execute(marketing_migration, prepare=False)
+              cursor.execute(admin_migration, prepare=False)
               connection.commit()
 
-              # Both migrations must be safe to rerun without duplicate objects.
+              # All migrations must be safe to rerun without duplicate objects.
               cursor.execute(migration, prepare=False)
               cursor.execute(marketing_migration, prepare=False)
+              cursor.execute(admin_migration, prepare=False)
               connection.commit()
 
               cursor.execute(
@@ -117,7 +120,10 @@ jobs:
                       'creator_payout_allocations',
                       'creator_payout_profiles',
                       'creator_audit_logs',
-                      'creator_application_marketing_channels'
+                      'creator_application_marketing_channels',
+                      'admin_accounts',
+                      'admin_sessions',
+                      'admin_audit_logs'
                     )
                   """
               )
@@ -138,7 +144,8 @@ jobs:
                   "creator_application_marketing_channels",
               }
               missing = expected_tables - creator_tables
-              assert not missing, f"Missing creator tables: {sorted(missing)}"
+              assert not missing, f"Missing creator/admin tables: {sorted(missing)}"
+              assert {"admin_accounts", "admin_sessions", "admin_audit_logs"} <= creator_tables
 
               cursor.execute(
                   """
@@ -199,7 +206,8 @@ jobs:
           marketing_migration = Path(
               "database/sql/creator_application_marketing_channels.sql"
           ).read_text(encoding="utf-8")
-          statements = parse_sql(migration) + parse_sql(marketing_migration)
+          admin_migration = Path("database/sql/administration_auth.sql").read_text(encoding="utf-8")
+          statements = parse_sql(migration) + parse_sql(marketing_migration) + parse_sql(admin_migration)
           assert statements, "Creator programme migrations contain no SQL statements."
           print(f"PostgreSQL parser accepted {len(statements)} statements.")
           PY

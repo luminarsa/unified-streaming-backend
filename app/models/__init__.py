@@ -6,6 +6,7 @@ from app.models.identity import (
     RegisteredDevice,
     ProfileLockAuthorizationGrant,
 )
+from app.models.administration import AdminAccount, AdminSession, AdminAuditLog
 from app.models.commercial import (
     Plan,
     PlanFeature,

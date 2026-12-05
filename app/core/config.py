@@ -1,4 +1,3 @@
-
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -8,6 +7,10 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
 
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/streaming_demo"
+
+    # Dedicated signing key for administrator JWTs. Must differ from JWT_SECRET_KEY.
+    admin_jwt_secret: str = ""
+    admin_session_hours: int = 12
 
     # TMDB
     tmdb_api_base: str = "https://api.themoviedb.org/3"
@@ -53,14 +56,3 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
-
-
-import logging
-
-import redis
-from redis.exceptions import RedisError
-
-from app.core.config import settings
-
-
-logger = logging.getLogger(__name__)

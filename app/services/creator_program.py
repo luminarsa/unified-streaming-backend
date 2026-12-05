@@ -1,0 +1,350 @@
+import re
+import uuid
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, ROUND_HALF_UP
+
+from fastapi import HTTPException
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from app.models.identity import Account
+from app.models.commercial import Plan, Subscription
+from app.models.payment_transaction import PaymentTransaction
+from app.models.creator_program import (
+    CreatorApplication, CreatorProfile, CreatorReferralCode,
+    ReferralAttribution, CreatorCommissionLedger, CreatorBenefitPeriod,
+    CreatorAuditLog
+)
+
+
+def normalize_code(code: str) -> str:
+    return re.sub(r"[^A-Z0-9]", "", (code or "").strip().upper())
+
+
+def validate_referral_code(db: Session, code: str | None):
+    if not code or not code.strip():
+        return None
+    normalized = normalize_code(code)
+    if not normalized:
+        raise HTTPException(status_code=422, detail="Referral code is invalid.")
+    record = (
+        db.query(CreatorReferralCode)
+        .join(CreatorProfile, CreatorProfile.id == CreatorReferralCode.creator_id)
+        .filter(
+            CreatorReferralCode.code == normalized,
+            CreatorReferralCode.is_active.is_(True),
+            CreatorProfile.status == "approved",
+        )
+        .first()
+    )
+    if not record:
+        raise HTTPException(status_code=422, detail="Referral code is invalid or inactive.")
+    return record
+
+
+def create_referral_attribution(db: Session, referred_account: Account, referral_code: str | None):
+    code_record = validate_referral_code(db, referral_code)
+    if not code_record:
+        return None
+
+    creator = db.query(CreatorProfile).filter(CreatorProfile.id == code_record.creator_id).first()
+    creator_account = db.query(Account).filter(Account.id == creator.account_id).first()
+
+    same_email = referred_account.email.strip().lower() == creator_account.email.strip().lower()
+    referred_phone = (referred_account.phone_number or "").strip()
+    creator_phone = (creator_account.phone_number or "").strip()
+    same_phone = bool(referred_phone and creator_phone and referred_phone == creator_phone)
+
+    if same_email or same_phone:
+        raise HTTPException(status_code=422, detail="You cannot use your own referral code.")
+
+    attribution = ReferralAttribution(
+        referred_account_id=referred_account.id,
+        creator_id=creator.id,
+        referral_code_id=code_record.id,
+    )
+    db.add(attribution)
+    db.flush()
+    return attribution
+
+
+def apply_for_creator(db: Session, account_id, display_name: str, promotion_description: str | None):
+    account = db.query(Account).filter(Account.id == account_id, Account.status == "active").first()
+    if not account:
+        raise HTTPException(status_code=404, detail="Active account not found.")
+
+    existing_creator = db.query(CreatorProfile).filter(CreatorProfile.account_id == account_id).first()
+    if existing_creator:
+        raise HTTPException(status_code=409, detail="This account already has a creator profile.")
+
+    pending = db.query(CreatorApplication).filter(
+        CreatorApplication.account_id == account_id,
+        CreatorApplication.status == "pending",
+    ).first()
+    if pending:
+        raise HTTPException(status_code=409, detail="You already have a pending creator application.")
+
+    application = CreatorApplication(
+        account_id=account_id,
+        display_name=display_name.strip(),
+        promotion_description=(promotion_description or "").strip() or None,
+        status="pending",
+    )
+    db.add(application)
+    db.commit()
+    db.refresh(application)
+    return application
+
+
+def approve_creator_application(
+    db: Session,
+    application_id,
+    referral_code: str,
+    reviewer_account_id=None,
+):
+    """Internal service entry point. Do not expose as a public route until admin auth exists."""
+    application = db.query(CreatorApplication).filter(
+        CreatorApplication.id == application_id
+    ).with_for_update().first()
+    if not application or application.status != "pending":
+        raise ValueError("Pending creator application was not found.")
+
+    code = normalize_code(referral_code)
+    if len(code) < 4 or len(code) > 30:
+        raise ValueError("Referral code must contain 4 to 30 letters or numbers.")
+    if db.query(CreatorReferralCode).filter(CreatorReferralCode.code == code).first():
+        raise ValueError("Referral code is already in use.")
+
+    plan = db.query(Plan).filter(
+        Plan.code == "HOUSEHOLD_PLUS",
+        Plan.is_active.is_(True),
+    ).first()
+    if not plan:
+        raise ValueError("Active HOUSEHOLD_PLUS plan was not found.")
+
+    now = datetime.now(timezone.utc)
+    creator = CreatorProfile(account_id=application.account_id, status="approved", approved_at=now)
+    db.add(creator)
+    db.flush()
+
+    referral = CreatorReferralCode(creator_id=creator.id, code=code, is_active=True)
+    db.add(referral)
+
+    benefit_end = now + timedelta(days=30)
+    subscription = Subscription(
+        account_id=application.account_id,
+        plan_id=plan.id,
+        status="active",
+        provider="creator_reward",
+        current_period_start=now,
+        current_period_end=benefit_end,
+        next_billing_at=None,
+    )
+    db.add(subscription)
+    db.flush()
+
+    db.add(CreatorBenefitPeriod(
+        creator_id=creator.id,
+        subscription_id=subscription.id,
+        period_start=now,
+        period_end=benefit_end,
+    ))
+
+    application.status = "approved"
+    application.reviewed_by_account_id = reviewer_account_id
+    application.reviewed_at = now
+
+    db.add(CreatorAuditLog(
+        creator_id=creator.id,
+        account_id=application.account_id,
+        action="creator_approved",
+        details={"referral_code": code, "plan_code": "HOUSEHOLD_PLUS", "streams": 2},
+    ))
+    db.commit()
+    db.refresh(creator)
+    return creator
+
+
+def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
+    """Call only after a provider's payment has been verified; caller owns the transaction commit."""
+    if transaction.status != "completed" or not transaction.subscription_id:
+        return None
+
+    attribution = db.query(ReferralAttribution).filter(
+        ReferralAttribution.referred_account_id == transaction.account_id
+    ).with_for_update().first()
+    if not attribution:
+        return None
+
+    creator = db.query(CreatorProfile).filter(CreatorProfile.id == attribution.creator_id).first()
+    if not creator or creator.status != "approved":
+        return None
+
+    existing = db.query(CreatorCommissionLedger).filter(
+        CreatorCommissionLedger.payment_transaction_id == transaction.id
+    ).first()
+    if existing:
+        return existing
+
+    completed_count = db.query(func.count(PaymentTransaction.id)).filter(
+        PaymentTransaction.account_id == transaction.account_id,
+        PaymentTransaction.status == "completed",
+        PaymentTransaction.transaction_type.in_(("initial", "renewal", "plan_change")),
+    ).scalar() or 0
+
+    if completed_count < 1 or completed_count > 3:
+        return None
+
+    rates = {1: Decimal("0.20"), 2: Decimal("0.15"), 3: Decimal("0.10")}
+    rate = rates[completed_count]
+    captured = Decimal(str(transaction.amount)).quantize(Decimal("0.01"))
+    commission = (captured * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    entry = CreatorCommissionLedger(
+        creator_id=creator.id,
+        referred_account_id=transaction.account_id,
+        referral_attribution_id=attribution.id,
+        payment_transaction_id=transaction.id,
+        cycle_number=completed_count,
+        commission_rate=rate,
+        captured_amount=captured,
+        commission_amount=commission,
+        currency=(transaction.currency or "ZAR").upper(),
+        status="available",
+        description=f"Referral commission for payment cycle {completed_count}",
+    )
+    db.add(entry)
+    return entry
+
+
+def process_creator_benefit_renewals(db: Session) -> dict:
+    """Process due 30-day creator benefit periods; safe to run repeatedly."""
+    now = datetime.now(timezone.utc)
+    due_periods = db.query(CreatorBenefitPeriod).filter(
+        CreatorBenefitPeriod.period_end <= now,
+        CreatorBenefitPeriod.processed_at.is_(None),
+    ).with_for_update(skip_locked=True).all()
+
+    renewed = expired = 0
+    for period in due_periods:
+        creator = db.query(CreatorProfile).filter(
+            CreatorProfile.id == period.creator_id,
+            CreatorProfile.status == "approved",
+        ).first()
+        if not creator:
+            period.processed_at = now
+            continue
+
+        qualifying = db.query(func.count(func.distinct(ReferralAttribution.referred_account_id))).join(
+            PaymentTransaction,
+            PaymentTransaction.account_id == ReferralAttribution.referred_account_id,
+        ).filter(
+            ReferralAttribution.creator_id == creator.id,
+            PaymentTransaction.status == "completed",
+            PaymentTransaction.transaction_type == "initial",
+            PaymentTransaction.completed_at >= period.period_start,
+            PaymentTransaction.completed_at < period.period_end,
+        ).scalar() or 0
+
+        period.qualifying_referrals = qualifying
+        period.processed_at = now
+
+        if qualifying >= 2:
+            plan = db.query(Plan).filter(Plan.code == "HOUSEHOLD_PLUS", Plan.is_active.is_(True)).first()
+            if plan:
+                next_start = period.period_end
+                next_end = next_start + timedelta(days=30)
+                benefit_subscription = db.query(Subscription).filter(
+                    Subscription.id == period.subscription_id
+                ).first() if period.subscription_id else None
+
+                if benefit_subscription:
+                    benefit_subscription.status = "active"
+                    benefit_subscription.plan_id = plan.id
+                    benefit_subscription.current_period_start = next_start
+                    benefit_subscription.current_period_end = next_end
+                else:
+                    benefit_subscription = Subscription(
+                        account_id=db.query(CreatorProfile.account_id).filter(CreatorProfile.id == creator.id).scalar(),
+                        plan_id=plan.id,
+                        status="active",
+                        provider="creator_reward",
+                        current_period_start=next_start,
+                        current_period_end=next_end,
+                    )
+                    db.add(benefit_subscription)
+                    db.flush()
+
+                db.add(CreatorBenefitPeriod(
+                    creator_id=creator.id,
+                    subscription_id=benefit_subscription.id,
+                    period_start=next_start,
+                    period_end=next_end,
+                ))
+                period.renewed = True
+                renewed += 1
+            else:
+                expired += 1
+        else:
+            benefit_subscription = db.query(Subscription).filter(
+                Subscription.id == period.subscription_id
+            ).first() if period.subscription_id else None
+            if benefit_subscription and benefit_subscription.status == "active":
+                benefit_subscription.status = "expired"
+            expired += 1
+
+    db.commit()
+    return {"renewed": renewed, "expired": expired, "checked_at": now.isoformat()}
+
+
+def creator_dashboard(db: Session, account_id):
+    creator = db.query(CreatorProfile).filter(CreatorProfile.account_id == account_id).first()
+    if not creator:
+        application = db.query(CreatorApplication).filter(
+            CreatorApplication.account_id == account_id
+        ).order_by(CreatorApplication.created_at.desc()).first()
+        return {"creator_status": application.status if application else "not_applied"}
+
+    code = db.query(CreatorReferralCode).filter(
+        CreatorReferralCode.creator_id == creator.id,
+        CreatorReferralCode.is_active.is_(True),
+    ).first()
+
+    totals = db.query(
+        CreatorCommissionLedger.currency,
+        func.coalesce(func.sum(CreatorCommissionLedger.commission_amount), 0),
+    ).filter(
+        CreatorCommissionLedger.creator_id == creator.id,
+        CreatorCommissionLedger.status == "available",
+    ).group_by(CreatorCommissionLedger.currency).all()
+
+    referrals = db.query(func.count(ReferralAttribution.id)).filter(
+        ReferralAttribution.creator_id == creator.id
+    ).scalar() or 0
+
+    paid_referrals = db.query(func.count(func.distinct(CreatorCommissionLedger.referred_account_id))).filter(
+        CreatorCommissionLedger.creator_id == creator.id
+    ).scalar() or 0
+
+    current_benefit = db.query(CreatorBenefitPeriod).filter(
+        CreatorBenefitPeriod.creator_id == creator.id,
+        CreatorBenefitPeriod.processed_at.is_(None),
+    ).order_by(CreatorBenefitPeriod.period_start.desc()).first()
+
+    return {
+        "creator_status": creator.status,
+        "referral_code": code.code if code else None,
+        "referral_count": referrals,
+        "commissioned_customer_count": paid_referrals,
+        "available_commission_by_currency": {
+            currency: str(amount) for currency, amount in totals
+        },
+        "benefit_period": {
+            "start": current_benefit.period_start.isoformat(),
+            "end": current_benefit.period_end.isoformat(),
+            "qualifying_referrals": current_benefit.qualifying_referrals,
+            "required_referrals": 2,
+            "plan": "HOUSEHOLD_PLUS",
+            "streams": 2,
+        } if current_benefit else None,
+    }

@@ -1,0 +1,51 @@
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from app.api.v1.dependencies import get_current_account_id
+from app.db.session import get_db
+from app.services.creator_program import apply_for_creator, creator_dashboard
+
+router = APIRouter(prefix="/creators", tags=["Creator Programme"])
+
+
+class CreatorApplicationRequest(BaseModel):
+    display_name: str = Field(..., min_length=2, max_length=120)
+    promotion_description: str | None = Field(default=None, max_length=4000)
+
+
+@router.post("/apply", status_code=201)
+def submit_creator_application(
+    payload: CreatorApplicationRequest,
+    account_id: str = Depends(get_current_account_id),
+    db: Session = Depends(get_db),
+):
+    try:
+        application = apply_for_creator(
+            db=db,
+            account_id=account_id,
+            display_name=payload.display_name,
+            promotion_description=payload.promotion_description,
+        )
+        return {
+            "success": True,
+            "message": "Creator application submitted for review.",
+            "data": {
+                "id": str(application.id),
+                "status": application.status,
+                "created_at": application.created_at,
+            },
+        }
+    except HTTPException:
+        raise
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Unable to submit creator application.")
+
+
+@router.get("/me")
+def get_creator_dashboard(
+    account_id: str = Depends(get_current_account_id),
+    db: Session = Depends(get_db),
+):
+    return {"success": True, "data": creator_dashboard(db, account_id)}

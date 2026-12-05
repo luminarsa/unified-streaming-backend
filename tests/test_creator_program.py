@@ -144,6 +144,10 @@ def test_creator_application_endpoint_returns_frontend_contract(monkeypatch):
         json={
             "display_name": "Lumina Reviewer",
             "promotion_description": "I create streaming reviews.",
+            "marketing_channels": [
+                {"platform": "tiktok", "platform_username": "@lumina_reviews", "followers": 12500},
+                {"platform": "instagram", "platform_username": "@lumina.reviews", "followers": 8300},
+            ],
         },
     )
 
@@ -153,6 +157,10 @@ def test_creator_application_endpoint_returns_frontend_contract(monkeypatch):
     assert response.json()["data"]["status"] == "pending"
     assert captured["account_id"] == account_id
     assert captured["display_name"] == "Lumina Reviewer"
+    assert captured["marketing_channels"] == [
+        {"platform": "tiktok", "platform_username": "@lumina_reviews", "followers": 12500},
+        {"platform": "instagram", "platform_username": "@lumina.reviews", "followers": 8300},
+    ]
 
 
 def test_creator_dashboard_endpoint_returns_service_data(monkeypatch):
@@ -220,6 +228,7 @@ def _mock_query(first=None, scalar=None):
     query.order_by.return_value = query
     query.first.return_value = first
     query.scalar.return_value = scalar
+    query.all.return_value = []
     return query
 
 
@@ -376,10 +385,16 @@ def test_creator_dashboard_returns_application_details_before_approval():
         created_at=datetime(2026, 12, 5, tzinfo=timezone.utc),
         reviewed_at=None,
     )
+    marketing_channel = SimpleNamespace(
+        platform="instagram",
+        platform_username="@lumina.reviews",
+        followers=8300,
+    )
     db = MagicMock()
     db.query.side_effect = [
         _mock_query(first=None),
         _mock_query(first=application),
+        _mock_query(all=[marketing_channel]),
     ]
 
     result = creator_dashboard(db, uuid4())
@@ -387,6 +402,9 @@ def test_creator_dashboard_returns_application_details_before_approval():
     assert result["creator_status"] == "pending"
     assert result["application"]["id"] == str(application.id)
     assert result["application"]["display_name"] == "Lumina Reviewer"
+    assert result["application"]["marketing_channels"] == [
+        {"platform": "instagram", "platform_username": "@lumina.reviews", "followers": 8300}
+    ]
     assert result["application"]["submitted_at"] == application.created_at.isoformat()
     assert result["application"]["reviewed_at"] is None
 

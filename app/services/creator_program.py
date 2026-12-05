@@ -280,7 +280,11 @@ def approve_creator_application(
 
 def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
     """Call only after a provider's payment has been verified; caller owns the transaction commit."""
-    if transaction.status != "completed" or not transaction.subscription_id:
+    if (
+        transaction.status != "completed"
+        or not transaction.subscription_id
+        or transaction.transaction_type not in ("initial", "renewal")
+    ):
         return None
 
     # Lumina's session factory disables autoflush; persist the verified completion
@@ -306,7 +310,7 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
     completed_count = db.query(func.count(PaymentTransaction.id)).filter(
         PaymentTransaction.account_id == transaction.account_id,
         PaymentTransaction.status == "completed",
-        PaymentTransaction.transaction_type.in_(("initial", "renewal", "plan_change")),
+        PaymentTransaction.transaction_type.in_(("initial", "renewal")),
     ).scalar() or 0
 
     if completed_count < 1 or completed_count > 3:
@@ -398,7 +402,7 @@ def process_creator_benefit_renewals(db: Session) -> dict:
         ).filter(
             PaymentTransaction.status == "completed",
             PaymentTransaction.completed_at.isnot(None),
-            PaymentTransaction.transaction_type.in_(("initial", "renewal", "plan_change")),
+            PaymentTransaction.transaction_type == "initial",
         ).group_by(PaymentTransaction.account_id).subquery()
 
         qualifying = db.query(func.count(ReferralAttribution.id)).join(

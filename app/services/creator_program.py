@@ -1,5 +1,6 @@
 import re
 import uuid
+import logging
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -10,6 +11,10 @@ from sqlalchemy.orm import Session
 from app.models.identity import Account
 from app.models.commercial import Plan, Subscription
 from app.models.payment_transaction import PaymentTransaction
+from app.services.mailing_system.email_service import send_email
+
+logger = logging.getLogger(__name__)
+
 from app.models.creator_program import (
     CreatorApplication, CreatorProfile, CreatorReferralCode,
     ReferralAttribution, CreatorCommissionLedger, CreatorBenefitPeriod,
@@ -193,6 +198,47 @@ def approve_creator_application(
     ))
     db.commit()
     db.refresh(creator)
+
+    # Send the creator onboarding kit without ever issuing or emailing a password.
+    creator_account = db.query(Account).filter(Account.id == creator.account_id).first()
+    if creator_account:
+        subject = "Welcome to the Lumina Creator Programme"
+        text_body = (
+            f"Your Lumina Creator Programme application has been approved.\n\n"
+            f"Your referral code: {code}\n"
+            f"Your referred customers receive 10% off their first invoice.\n"
+            f"Your commission rates are 20% on payment cycle 1, 15% on cycle 2, "
+            f"and 10% on cycle 3.\n"
+            f"Your complimentary HOUSEHOLD_PLUS access includes 2 streams for 30 days. "
+            f"It renews for another 30 days when you bring at least 2 new paid customers "
+            f"during each benefit period.\n"
+            f"Weekly payouts are prepared on Fridays at 17:00 SAST once your available "
+            f"balance reaches R100.\n\n"
+            f"Sign in using your existing Lumina account. Lumina will never email you a password."
+        )
+        html_body = (
+            "<h2>Welcome to the Lumina Creator Programme</h2>"
+            f"<p>Your creator application has been approved.</p>"
+            f"<p><strong>Your referral code: {code}</strong></p>"
+            "<p>Customers receive 10% off their first invoice. Your commissions are "
+            "20% on payment cycle 1, 15% on cycle 2 and 10% on cycle 3.</p>"
+            "<p>Your complimentary HOUSEHOLD_PLUS access includes 2 streams for 30 days. "
+            "It renews for another 30 days when you bring at least 2 new paid customers "
+            "during each benefit period.</p>"
+            "<p>Weekly payouts are prepared Fridays at 17:00 SAST once your available "
+            "balance reaches R100.</p>"
+            "<p>Sign in using your existing Lumina account. We will never email you a password.</p>"
+        )
+        try:
+            send_email(
+                recipient=creator_account.email,
+                subject=subject,
+                html_body=html_body,
+                text_body=text_body,
+            )
+        except Exception:
+            logger.exception("Creator approval email could not be sent for creator %s", creator.id)
+
     return creator
 
 

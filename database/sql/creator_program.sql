@@ -66,6 +66,8 @@ CREATE TABLE IF NOT EXISTS creator_commission_ledger (
     captured_amount NUMERIC(12,2) NOT NULL CHECK (captured_amount >= 0),
     commission_amount NUMERIC(12,2) NOT NULL CHECK (commission_amount >= 0),
     currency VARCHAR(3) NOT NULL,
+    fx_rate_to_zar NUMERIC(18,8) NOT NULL DEFAULT 1 CHECK (fx_rate_to_zar > 0),
+    commission_amount_zar NUMERIC(12,2) NOT NULL CHECK (commission_amount_zar >= 0),
     status VARCHAR(20) NOT NULL DEFAULT 'available'
         CHECK (status IN ('pending','available','reserved','paid','reversed')),
     reversal_of_id UUID REFERENCES creator_commission_ledger(id) ON DELETE RESTRICT,

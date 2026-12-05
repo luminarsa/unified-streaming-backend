@@ -402,7 +402,6 @@ async def create_card2crypto_checkout(
             "display_amount": str(zar_amount),
             "display_currency": "ZAR",
             "original_currency": "ZAR",
-            "exchange_rate": str(exchange_rate),
             "payment_status": "pending",
         }
 

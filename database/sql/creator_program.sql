@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS creator_profiles (
     approved_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     suspended_at TIMESTAMPTZ,
     terminated_at TIMESTAMPTZ,
+    debt_balance_zar NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (debt_balance_zar >= 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -69,7 +70,7 @@ CREATE TABLE IF NOT EXISTS creator_commission_ledger (
     fx_rate_to_zar NUMERIC(18,8) NOT NULL DEFAULT 1 CHECK (fx_rate_to_zar > 0),
     commission_amount_zar NUMERIC(12,2) NOT NULL CHECK (commission_amount_zar >= 0),
     status VARCHAR(20) NOT NULL DEFAULT 'available'
-        CHECK (status IN ('pending','available','reserved','paid','reversed')),
+        CHECK (status IN ('pending','available','reserved','paid','reversed','offset')),
     reversal_of_id UUID REFERENCES creator_commission_ledger(id) ON DELETE RESTRICT,
     description VARCHAR(250),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

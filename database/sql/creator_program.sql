@@ -102,6 +102,7 @@ CREATE TABLE IF NOT EXISTS creator_payout_batches (
     period_end TIMESTAMPTZ NOT NULL,
     status VARCHAR(20) NOT NULL DEFAULT 'prepared'
         CHECK (status IN ('prepared','exported','completed','cancelled')),
+    usd_to_zar_rate NUMERIC(18,8) NOT NULL CHECK (usd_to_zar_rate > 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     exported_at TIMESTAMPTZ,
     completed_at TIMESTAMPTZ

@@ -137,11 +137,13 @@ def approve_creator_application(
         raise ValueError("Referral code is already in use.")
 
     plan = db.query(Plan).filter(
-        Plan.code == "HOUSEHOLD_PLUS",
+        func.upper(Plan.code) == "HOUSEHOLD_PLUS",
         Plan.is_active.is_(True),
     ).first()
     if not plan:
         raise ValueError("Active HOUSEHOLD_PLUS plan was not found.")
+    if plan.max_simultaneous_streams != 2:
+        raise ValueError("HOUSEHOLD_PLUS must be configured for exactly 2 simultaneous streams.")
 
     now = datetime.now(timezone.utc)
     paid_subscription = db.query(Subscription).filter(
@@ -318,7 +320,7 @@ def process_creator_benefit_renewals(db: Session) -> dict:
         period.processed_at = now
 
         if qualifying >= 2:
-            plan = db.query(Plan).filter(Plan.code == "HOUSEHOLD_PLUS", Plan.is_active.is_(True)).first()
+            plan = db.query(Plan).filter(func.upper(Plan.code) == "HOUSEHOLD_PLUS", Plan.is_active.is_(True)).first()
             if plan:
                 next_start = period.period_end
                 next_end = next_start + timedelta(days=30)
@@ -393,6 +395,10 @@ def creator_dashboard(db: Session, account_id):
         CreatorCommissionLedger.creator_id == creator.id
     ).scalar() or 0
 
+    payout_profile = db.query(CreatorPayoutProfile).filter(
+        CreatorPayoutProfile.creator_id == creator.id
+    ).first()
+
     current_benefit = db.query(CreatorBenefitPeriod).filter(
         CreatorBenefitPeriod.creator_id == creator.id,
         CreatorBenefitPeriod.processed_at.is_(None),
@@ -404,6 +410,8 @@ def creator_dashboard(db: Session, account_id):
         "referral_count": referrals,
         "commissioned_customer_count": paid_referrals,
         "available_commission_zar": str(available_zar),
+        "payout_details_configured": payout_profile is not None,
+        "payout_method": payout_profile.payout_method if payout_profile else None,
         "benefit_period": {
             "start": current_benefit.period_start.isoformat(),
             "end": current_benefit.period_end.isoformat(),

@@ -701,9 +701,27 @@ def creator_dashboard(db: Session, account_id):
     }
 
 
-def prepare_weekly_payout_batch(db: Session, batch_key: str, period_start, period_end):
-    """Internal payout preparation. Only ZAR-equivalent commission balances are eligible."""
-    from app.models.creator_program import CreatorPayoutBatch, CreatorPayoutItem, CreatorPayoutAllocation
+def prepare_weekly_payout_batch(
+    db: Session,
+    batch_key: str,
+    period_start,
+    period_end,
+    usd_to_zar_rate: Decimal,
+):
+    """Convert available USD commissions to ZAR at the payout batch FX snapshot."""
+    from app.models.creator_program import (
+        CreatorPayoutBatch,
+        CreatorPayoutItem,
+        CreatorPayoutAllocation,
+    )
+
+    try:
+        fx_rate = Decimal(str(usd_to_zar_rate)).quantize(Decimal("0.00000001"))
+    except Exception as exc:
+        raise ValueError("A valid USD-to-ZAR payout exchange rate is required.") from exc
+
+    if not fx_rate.is_finite() or fx_rate <= 0:
+        raise ValueError("The USD-to-ZAR payout exchange rate must be positive.")
 
     existing = db.query(CreatorPayoutBatch).filter(
         CreatorPayoutBatch.batch_key == batch_key
@@ -720,34 +738,47 @@ def prepare_weekly_payout_batch(db: Session, batch_key: str, period_start, perio
     db.add(batch)
     db.flush()
 
-    creators = db.query(CreatorProfile).filter(CreatorProfile.status == "approved").all()
+    creators = db.query(CreatorProfile).filter(
+        CreatorProfile.status == "approved"
+    ).all()
+
     for creator in creators:
         entries = db.query(CreatorCommissionLedger).filter(
             CreatorCommissionLedger.creator_id == creator.id,
             CreatorCommissionLedger.status == "available",
+            CreatorCommissionLedger.currency == "USD",
         ).with_for_update(skip_locked=True).all()
-
-        total_zar = sum(
-            (Decimal(str(entry.commission_amount_zar)) for entry in entries),
-            Decimal("0.00"),
-        ).quantize(Decimal("0.01"))
-
-        debt = Decimal(str(creator.debt_balance_zar or 0)).quantize(Decimal("0.01"))
-        payout_total = (total_zar - debt).quantize(Decimal("0.01"))
-        if payout_total < Decimal("100.00"):
-            continue
 
         payout_profile = db.query(CreatorPayoutProfile).filter(
             CreatorPayoutProfile.creator_id == creator.id
         ).first()
-        if not payout_profile:
-            # No saved payout destination: keep commissions available and debt unchanged.
+        if not entries or not payout_profile:
+            continue
+
+        converted_entries = []
+        total_zar = Decimal("0.00")
+        for entry in entries:
+            entry_usd = Decimal(str(entry.commission_amount)).quantize(Decimal("0.01"))
+            entry_zar = (entry_usd * fx_rate).quantize(
+                Decimal("0.01"),
+                rounding=ROUND_HALF_UP,
+            )
+            entry.fx_rate_to_zar = fx_rate
+            entry.commission_amount_zar = entry_zar
+            converted_entries.append((entry, entry_zar))
+            total_zar += entry_zar
+
+        total_zar = total_zar.quantize(Decimal("0.01"))
+        debt = Decimal(str(creator.debt_balance_zar or 0)).quantize(Decimal("0.01"))
+        if (total_zar - debt).quantize(Decimal("0.01")) < Decimal("100.00"):
+            for entry, _ in converted_entries:
+                entry.fx_rate_to_zar = None
+                entry.commission_amount_zar = None
             continue
 
         remaining_debt = debt
         allocations = []
-        for entry in entries:
-            entry_amount = Decimal(str(entry.commission_amount_zar)).quantize(Decimal("0.01"))
+        for entry, entry_amount in converted_entries:
             if entry_amount <= 0:
                 continue
             if remaining_debt >= entry_amount:
@@ -760,16 +791,20 @@ def prepare_weekly_payout_batch(db: Session, batch_key: str, period_start, perio
             entry.status = "reserved"
             allocations.append((entry, net_allocation))
 
-        creator.debt_balance_zar = remaining_debt
-        actual_payout_total = sum((amount for _, amount in allocations), Decimal("0.00")).quantize(Decimal("0.01"))
+        actual_payout_total = sum(
+            (amount for _, amount in allocations),
+            Decimal("0.00"),
+        ).quantize(Decimal("0.01"))
+
         if actual_payout_total < Decimal("100.00"):
-            # Defensive guard: leave the creator balance untouched if rounding prevents eligibility.
             creator.debt_balance_zar = debt
-            for entry in entries:
-                if entry.status in ("offset", "reserved"):
-                    entry.status = "available"
+            for entry, _ in converted_entries:
+                entry.status = "available"
+                entry.fx_rate_to_zar = None
+                entry.commission_amount_zar = None
             continue
 
+        creator.debt_balance_zar = remaining_debt
         item = CreatorPayoutItem(
             batch_id=batch.id,
             creator_id=creator.id,

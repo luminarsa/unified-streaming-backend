@@ -22,8 +22,6 @@ CREATE TABLE IF NOT EXISTS admin_accounts (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX IF NOT EXISTS ix_admin_accounts_email
-    ON admin_accounts(email);
 
 CREATE TABLE IF NOT EXISTS admin_sessions (
     id UUID PRIMARY KEY,
@@ -41,8 +39,6 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
 
 CREATE INDEX IF NOT EXISTS ix_admin_sessions_admin_account_id
     ON admin_sessions(admin_account_id);
-CREATE INDEX IF NOT EXISTS ix_admin_sessions_token_hash
-    ON admin_sessions(token_hash);
 CREATE INDEX IF NOT EXISTS ix_admin_sessions_active_expiry
     ON admin_sessions(expires_at)
     WHERE revoked_at IS NULL;

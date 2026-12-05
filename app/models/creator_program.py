@@ -80,6 +80,8 @@ class CreatorCommissionLedger(Base):
     captured_amount = Column(Numeric(12, 2), nullable=False)
     commission_amount = Column(Numeric(12, 2), nullable=False)
     currency = Column(String(3), nullable=False)
+    fx_rate_to_zar = Column(Numeric(18, 8), nullable=False, default=1, server_default="1")
+    commission_amount_zar = Column(Numeric(12, 2), nullable=False)
     status = Column(String(20), nullable=False, default="available", server_default="available")
     reversal_of_id = Column(UUID(as_uuid=True), ForeignKey("creator_commission_ledger.id", ondelete="RESTRICT"))
     description = Column(String(250))

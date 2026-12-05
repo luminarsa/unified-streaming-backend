@@ -52,4 +52,5 @@ from app.models.creator_program import (
     CreatorPayoutAllocation,
     CreatorAuditLog,
     CreatorPayoutProfile,
+    CreatorApplicationMarketingChannel,
 )

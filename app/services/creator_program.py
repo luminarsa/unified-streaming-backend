@@ -12,6 +12,7 @@ from app.models.identity import Account
 from app.models.commercial import Plan, Subscription
 from app.models.payment_transaction import PaymentTransaction
 from app.services.mailing_system.email_service import send_email
+from app.services.pricing import minor_units_to_major
 
 logger = logging.getLogger(__name__)
 
@@ -278,6 +279,32 @@ def approve_creator_application(
     return creator
 
 
+def calculate_creator_commission(captured_amount, cycle_number: int):
+    """Return (rate, commission) for the first three successful paid cycles."""
+    rates = {
+        1: Decimal("0.20"),
+        2: Decimal("0.15"),
+        3: Decimal("0.10"),
+    }
+    rate = rates.get(cycle_number)
+    if rate is None:
+        return None
+
+    try:
+        captured = Decimal(str(captured_amount)).quantize(Decimal("0.01"))
+    except (ArithmeticError, TypeError, ValueError):
+        return None
+
+    if not captured.is_finite() or captured <= 0:
+        return None
+
+    commission = (captured * rate).quantize(
+        Decimal("0.01"),
+        rounding=ROUND_HALF_UP,
+    )
+    return rate, commission
+
+
 def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
     """Call only after a provider's payment has been verified; caller owns the transaction commit."""
     if (
@@ -316,8 +343,14 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
     if completed_count < 1 or completed_count > 3:
         return None
 
-    rates = {1: Decimal("0.20"), 2: Decimal("0.15"), 3: Decimal("0.10")}
-    rate = rates[completed_count]
+    commission_calculation = calculate_creator_commission(
+        transaction.amount,
+        completed_count,
+    )
+    if commission_calculation is None:
+        return None
+    rate, commission = commission_calculation
+
     from app.models.commercial import Card2CryptoPayment
     card_payment = db.query(Card2CryptoPayment).filter(
         Card2CryptoPayment.payment_transaction_id == transaction.id
@@ -328,7 +361,6 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
     # value_coin is the number of USDC/USDT tokens received, not a currency
     # amount to use for a USD-denominated commission.
     captured = Decimal(str(transaction.amount)).quantize(Decimal("0.01"))
-    commission = (captured * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     subscription = db.query(Subscription).filter(
         Subscription.id == transaction.subscription_id
@@ -341,7 +373,7 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
         fx_rate = Decimal("1")
     elif plan and plan.paypal_price and plan.price_minor:
         # Lumina's configured plan ZAR/USD price pair is the invoice FX snapshot.
-        zar_list_price = Decimal(str(plan.price_minor)) / Decimal("100")
+        zar_list_price = minor_units_to_major(plan.price_minor)
         fx_rate = zar_list_price / Decimal(str(plan.paypal_price))
     else:
         # Do not create a commission that cannot be valued in the ZAR payout currency.

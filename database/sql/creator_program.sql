@@ -130,6 +130,19 @@ CREATE TABLE IF NOT EXISTS creator_payout_allocations (
 );
 CREATE INDEX IF NOT EXISTS ix_creator_payout_allocations_payout_item_id ON creator_payout_allocations(payout_item_id);
 
+CREATE TABLE IF NOT EXISTS creator_payout_profiles (
+    id UUID PRIMARY KEY,
+    creator_id UUID NOT NULL UNIQUE REFERENCES creator_profiles(id) ON DELETE CASCADE,
+    payout_method VARCHAR(30) NOT NULL CHECK (payout_method IN ('payshap','capitec','eft')),
+    account_holder_name VARCHAR(160) NOT NULL,
+    bank_name VARCHAR(100),
+    account_number_encrypted TEXT,
+    branch_code VARCHAR(20),
+    payshap_phone_encrypted TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS creator_audit_logs (
     id UUID PRIMARY KEY,
     creator_id UUID REFERENCES creator_profiles(id) ON DELETE SET NULL,

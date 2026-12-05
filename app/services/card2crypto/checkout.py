@@ -73,8 +73,9 @@ async def create_card2crypto_checkout(
 
     This function:
     1. Validates the account and plan.
-    2. Converts the plan price from ZAR to USD.
-    3. Creates a pending Lumina subscription.
+    2. Uses the plan's configured USD price and applies any referral discount in USD.
+    3. Keeps the plan's ZAR price only as a customer-facing display snapshot.
+    4. Creates a pending Lumina subscription.
     4. Creates a pending payment transaction.
     5. Generates a Card2Crypto payment wallet.
     6. Stores the provider payment information.

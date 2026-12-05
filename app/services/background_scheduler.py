@@ -17,6 +17,8 @@ from app.services.creator_program import (
     process_creator_benefit_renewals,
     prepare_weekly_payout_batch,
 )
+from app.services.currency_rates import get_usd_to_zar_rate
+from app.models.creator_program import CreatorPayoutBatch
 
 
 logger = logging.getLogger(__name__)
@@ -160,13 +162,26 @@ async def creator_payout_loop():
             try:
                 end = now.astimezone(timezone.utc)
                 start = (now - timedelta(days=7)).astimezone(timezone.utc)
-                batch = prepare_weekly_payout_batch(
-                    db=db,
-                    batch_key=batch_key,
-                    period_start=start,
-                    period_end=end,
-                )
-                logger.info("Creator payout batch prepared: %s", batch.id)
+                existing_batch = db.query(CreatorPayoutBatch).filter(
+                    CreatorPayoutBatch.batch_key == batch_key
+                ).first()
+
+                if existing_batch:
+                    logger.debug("Creator payout batch already exists: %s", existing_batch.id)
+                else:
+                    usd_to_zar_rate = await get_usd_to_zar_rate()
+                    batch = prepare_weekly_payout_batch(
+                        db=db,
+                        batch_key=batch_key,
+                        period_start=start,
+                        period_end=end,
+                        usd_to_zar_rate=usd_to_zar_rate,
+                    )
+                    logger.info(
+                        "Creator payout batch prepared: %s at USD/ZAR %s",
+                        batch.id,
+                        batch.usd_to_zar_rate,
+                    )
             except asyncio.CancelledError:
                 raise
             except Exception:

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 
 from fastapi import HTTPException
-from sqlalchemy import func
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
 from app.models.identity import Account
@@ -107,6 +107,14 @@ def get_first_invoice_discount(db: Session, account_id, gross_amount, currency: 
         PaymentTransaction.account_id == account_id,
         PaymentTransaction.referral_attribution_id == attribution.id,
         PaymentTransaction.discount_amount > 0,
+        or_(
+            PaymentTransaction.provider_invoice_id.isnot(None),
+            PaymentTransaction.status == "completed",
+            and_(
+                PaymentTransaction.provider == "card2crypto",
+                PaymentTransaction.status.in_(("pending", "processing")),
+            ),
+        ),
     ).first()
     if prior_discounted_invoice:
         return Decimal(str(gross_amount)), Decimal("0.00"), attribution

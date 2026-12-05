@@ -117,6 +117,11 @@ def apply_for_creator(db: Session, account_id, display_name: str, promotion_desc
         status="pending",
     )
     db.add(application)
+    db.add(CreatorAuditLog(
+        account_id=account_id,
+        action="creator_application_submitted",
+        details={"application_id": str(application.id), "display_name": display_name.strip()},
+    ))
     db.commit()
     db.refresh(application)
     return application
@@ -192,9 +197,9 @@ def approve_creator_application(
 
     db.add(CreatorAuditLog(
         creator_id=creator.id,
-        account_id=application.account_id,
+        account_id=reviewer_account_id,
         action="creator_approved",
-        details={"referral_code": code, "plan_code": "HOUSEHOLD_PLUS", "streams": 2},
+        details={"creator_account_id": str(application.account_id), "referral_code": code, "plan_code": "HOUSEHOLD_PLUS", "streams": 2},
     ))
     db.commit()
     db.refresh(creator)
@@ -594,7 +599,7 @@ def prepare_weekly_payout_batch(db: Session, batch_key: str, period_start, perio
     return batch
 
 
-def mark_creator_payout_paid(db: Session, payout_item_id, payout_method: str, payout_reference: str):
+def mark_creator_payout_paid(db: Session, payout_item_id, payout_method: str, payout_reference: str, actor_account_id=None):
     """Internal confirmation function; expose only after administrator authorization exists."""
     from app.models.creator_program import CreatorPayoutItem, CreatorPayoutAllocation
 
@@ -626,6 +631,7 @@ def mark_creator_payout_paid(db: Session, payout_item_id, payout_method: str, pa
 
     db.add(CreatorAuditLog(
         creator_id=item.creator_id,
+        account_id=actor_account_id,
         action="creator_payout_paid",
         details={"payout_item_id": str(item.id), "amount": str(item.amount), "currency": item.currency, "method": payout_method, "reference": payout_reference.strip()},
     ))
@@ -818,15 +824,15 @@ def reject_creator_application(db: Session, application_id, reviewer_account_id,
     application.review_notes = (review_notes or "").strip() or None
 
     db.add(CreatorAuditLog(
-        account_id=application.account_id,
+        account_id=reviewer_account_id,
         action="creator_application_rejected",
-        details={"application_id": str(application.id), "review_notes": application.review_notes},
+        details={"application_id": str(application.id), "applicant_account_id": str(application.account_id), "review_notes": application.review_notes},
     ))
     db.commit()
     return application
 
 
-def suspend_creator(db: Session, creator_id, reason: str):
+def suspend_creator(db: Session, creator_id, reason: str, actor_account_id=None):
     """Internal administrator integration point; existing earned ledger history is preserved."""
     creator = db.query(CreatorProfile).filter(
         CreatorProfile.id == creator_id
@@ -836,6 +842,14 @@ def suspend_creator(db: Session, creator_id, reason: str):
 
     creator.status = "suspended"
     creator.suspended_at = datetime.now(timezone.utc)
+
+    benefit_subscriptions = db.query(Subscription).filter(
+        Subscription.account_id == creator.account_id,
+        Subscription.provider == "creator_reward",
+        Subscription.status.in_(("active", "pending")),
+    ).all()
+    for benefit_subscription in benefit_subscriptions:
+        benefit_subscription.status = "expired"
 
     codes = db.query(CreatorReferralCode).filter(
         CreatorReferralCode.creator_id == creator.id,
@@ -847,9 +861,9 @@ def suspend_creator(db: Session, creator_id, reason: str):
 
     db.add(CreatorAuditLog(
         creator_id=creator.id,
-        account_id=creator.account_id,
+        account_id=actor_account_id,
         action="creator_suspended",
-        details={"reason": reason},
+        details={"creator_account_id": str(creator.account_id), "reason": reason},
     ))
     db.commit()
     return creator

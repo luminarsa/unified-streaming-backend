@@ -77,7 +77,7 @@ def _plan_data(db: Session, plan: Plan) -> dict:
         "category": plan.category,
         "code": plan.code,
         "name": plan.name,
-        "price_minor": (plan.price_minor / 1000),
+        "price_minor": (plan.price_minor / 100),
         "currency": plan.currency,
         "paypal_price": plan.paypal_price,
         "paypal_curreny": plan.paypal_currency,

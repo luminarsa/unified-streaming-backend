@@ -12,7 +12,6 @@ from app.models.identity import Account
 from app.models.commercial import Plan, Subscription
 from app.models.payment_transaction import PaymentTransaction
 from app.services.mailing_system.email_service import send_email
-from app.services.pricing import minor_units_to_major
 
 logger = logging.getLogger(__name__)
 
@@ -734,6 +733,7 @@ def prepare_weekly_payout_batch(
         period_start=period_start,
         period_end=period_end,
         status="prepared",
+        usd_to_zar_rate=fx_rate,
     )
     db.add(batch)
     db.flush()
@@ -966,7 +966,7 @@ def reverse_creator_commission(db: Session, payment_transaction_id, reason: str)
         if creator:
             creator.debt_balance_zar = (
                 Decimal(str(creator.debt_balance_zar or 0))
-                + Decimal(str(original.commission_amount_zar))
+                + Decimal(str(original.commission_amount_zar or 0))
             ).quantize(Decimal("0.01"))
 
     original.status = "reversed"
@@ -1135,6 +1135,8 @@ def cancel_creator_payout_item(db: Session, payout_item_id, reason: str, actor_a
         ).with_for_update().first()
         if entry and entry.status == "reserved":
             entry.status = "available"
+            entry.fx_rate_to_zar = None
+            entry.commission_amount_zar = None
         db.delete(allocation)
 
     item.status = "failed"

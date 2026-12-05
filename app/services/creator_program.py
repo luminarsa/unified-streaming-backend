@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 from app.models.creator_program import (
     CreatorApplication, CreatorProfile, CreatorReferralCode,
     ReferralAttribution, CreatorCommissionLedger, CreatorBenefitPeriod,
-    CreatorAuditLog, CreatorPayoutProfile, CreatorPayoutBatch, CreatorPayoutItem
+    CreatorAuditLog, CreatorPayoutProfile, CreatorPayoutBatch, CreatorPayoutItem, CreatorPayoutAllocation
 )
 
 
@@ -455,17 +455,23 @@ def creator_dashboard(db: Session, account_id):
     ).scalar() or Decimal("0.00")
 
     reserved_zar = db.query(
-        func.coalesce(func.sum(CreatorCommissionLedger.commission_amount_zar), 0)
+        func.coalesce(func.sum(CreatorPayoutAllocation.amount), 0)
+    ).join(
+        CreatorPayoutItem,
+        CreatorPayoutItem.id == CreatorPayoutAllocation.payout_item_id,
     ).filter(
-        CreatorCommissionLedger.creator_id == creator.id,
-        CreatorCommissionLedger.status == "reserved",
+        CreatorPayoutItem.creator_id == creator.id,
+        CreatorPayoutItem.status == "reserved",
     ).scalar() or Decimal("0.00")
 
     paid_zar = db.query(
-        func.coalesce(func.sum(CreatorCommissionLedger.commission_amount_zar), 0)
+        func.coalesce(func.sum(CreatorPayoutAllocation.amount), 0)
+    ).join(
+        CreatorPayoutItem,
+        CreatorPayoutItem.id == CreatorPayoutAllocation.payout_item_id,
     ).filter(
-        CreatorCommissionLedger.creator_id == creator.id,
-        CreatorCommissionLedger.status == "paid",
+        CreatorPayoutItem.creator_id == creator.id,
+        CreatorPayoutItem.status == "paid",
     ).scalar() or Decimal("0.00")
 
     referrals = db.query(func.count(ReferralAttribution.id)).filter(

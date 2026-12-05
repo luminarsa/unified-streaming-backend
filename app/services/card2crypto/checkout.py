@@ -216,7 +216,7 @@ async def create_card2crypto_checkout(
         # --------------------------------------------------
 
         gross_zar_amount = (
-            Decimal(str(plan.price_minor)) / Decimal("1000")
+            Decimal(str(plan.price_minor)) / Decimal("100")
         )
 
         gross_zar_amount = gross_zar_amount.quantize(

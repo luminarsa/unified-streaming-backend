@@ -120,7 +120,13 @@ def get_first_invoice_discount(db: Session, account_id, gross_amount, currency: 
     return gross - discount, discount, attribution
 
 
-def apply_for_creator(\n    db: Session,\n    account_id,\n    display_name: str,\n    promotion_description: str | None,\n    marketing_channels: list[dict],\n):
+def apply_for_creator(
+    db: Session,
+    account_id,
+    display_name: str,
+    promotion_description: str | None,
+    marketing_channels: list[dict],
+):
     account = db.query(Account).filter(Account.id == account_id, Account.status == "active").first()
     if not account:
         raise HTTPException(status_code=404, detail="Active account not found.")

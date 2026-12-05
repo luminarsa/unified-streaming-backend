@@ -13,7 +13,7 @@ from app.models.payment_transaction import PaymentTransaction
 from app.models.creator_program import (
     CreatorApplication, CreatorProfile, CreatorReferralCode,
     ReferralAttribution, CreatorCommissionLedger, CreatorBenefitPeriod,
-    CreatorAuditLog, CreatorPayoutProfile
+    CreatorAuditLog, CreatorPayoutProfile, CreatorPayoutBatch
 )
 
 

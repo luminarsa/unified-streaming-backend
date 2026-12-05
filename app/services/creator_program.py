@@ -356,34 +356,19 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
         Card2CryptoPayment.payment_transaction_id == transaction.id
     ).first()
 
-    # Card2Crypto is restricted to USDC/USDT on Polygon. The callback's
-    # value_coin is the actual stablecoin amount received, numerically USD-pegged.
-    # Use it as the captured amount; for PayPal use the verified invoice amount.
+    # All subscription checkout transactions are USD. PayPal uses the
+    # verified invoice amount; Card2Crypto uses the actual received USD-pegged
+    # USDC/USDT amount. Never use the ZAR display price for commission math.
+    if (transaction.currency or "").upper() != "USD":
+        logger.error("Skipping creator commission for non-USD transaction %s (%s).", transaction.id, transaction.currency)
+        return None
+
     captured_value = (
         card_payment.value_coin
         if card_payment and card_payment.value_coin is not None
         else transaction.amount
     )
     captured = Decimal(str(captured_value)).quantize(Decimal("0.01"))
-
-    subscription = db.query(Subscription).filter(
-        Subscription.id == transaction.subscription_id
-    ).first()
-    plan = db.query(Plan).filter(Plan.id == subscription.plan_id).first() if subscription else None
-
-    if card_payment:
-        fx_rate = (Decimal(str(card_payment.zar_amount)) / Decimal(str(card_payment.usd_amount))).quantize(Decimal("0.00000001"))
-    elif (transaction.currency or "").upper() == "ZAR":
-        fx_rate = Decimal("1")
-    elif plan and plan.paypal_price and plan.price_minor:
-        # Lumina's configured plan ZAR/USD price pair is the invoice FX snapshot.
-        zar_list_price = minor_units_to_major(plan.price_minor)
-        fx_rate = zar_list_price / Decimal(str(plan.paypal_price))
-    else:
-        # Do not create a commission that cannot be valued in the ZAR payout currency.
-        return None
-
-    commission_zar = (commission * fx_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     entry = CreatorCommissionLedger(
         creator_id=creator.id,
@@ -394,9 +379,9 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
         commission_rate=rate,
         captured_amount=captured,
         commission_amount=commission,
-        currency=(transaction.currency or "ZAR").upper(),
-        fx_rate_to_zar=fx_rate,
-        commission_amount_zar=commission_zar,
+        currency="USD",
+        fx_rate_to_zar=None,
+        commission_amount_zar=None,
         status="pending" if attribution.risk_flag else "available",
         description=f"Referral commission for payment cycle {completed_count}",
     )

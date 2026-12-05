@@ -13,7 +13,7 @@ from app.models.payment_transaction import PaymentTransaction
 from app.models.creator_program import (
     CreatorApplication, CreatorProfile, CreatorReferralCode,
     ReferralAttribution, CreatorCommissionLedger, CreatorBenefitPeriod,
-    CreatorAuditLog, CreatorPayoutProfile, CreatorPayoutBatch
+    CreatorAuditLog, CreatorPayoutProfile, CreatorPayoutBatch, CreatorPayoutItem
 )
 
 
@@ -388,6 +388,20 @@ def creator_dashboard(db: Session, account_id):
         CreatorCommissionLedger.status == "available",
     ).scalar() or Decimal("0.00")
 
+    reserved_zar = db.query(
+        func.coalesce(func.sum(CreatorCommissionLedger.commission_amount_zar), 0)
+    ).filter(
+        CreatorCommissionLedger.creator_id == creator.id,
+        CreatorCommissionLedger.status == "reserved",
+    ).scalar() or Decimal("0.00")
+
+    paid_zar = db.query(
+        func.coalesce(func.sum(CreatorCommissionLedger.commission_amount_zar), 0)
+    ).filter(
+        CreatorCommissionLedger.creator_id == creator.id,
+        CreatorCommissionLedger.status == "paid",
+    ).scalar() or Decimal("0.00")
+
     referrals = db.query(func.count(ReferralAttribution.id)).filter(
         ReferralAttribution.creator_id == creator.id
     ).scalar() or 0
@@ -405,14 +419,49 @@ def creator_dashboard(db: Session, account_id):
         CreatorBenefitPeriod.processed_at.is_(None),
     ).order_by(CreatorBenefitPeriod.period_start.desc()).first()
 
+    recent_commissions = db.query(CreatorCommissionLedger).filter(
+        CreatorCommissionLedger.creator_id == creator.id
+    ).order_by(CreatorCommissionLedger.created_at.desc()).limit(20).all()
+
+    recent_payouts = db.query(CreatorPayoutItem).filter(
+        CreatorPayoutItem.creator_id == creator.id
+    ).order_by(CreatorPayoutItem.created_at.desc()).limit(10).all()
+
     return {
         "creator_status": creator.status,
         "referral_code": code.code if code else None,
         "referral_count": referrals,
         "commissioned_customer_count": paid_referrals,
         "available_commission_zar": str(available_zar),
+        "reserved_commission_zar": str(reserved_zar),
+        "paid_commission_zar": str(paid_zar),
         "payout_details_configured": payout_profile is not None,
         "payout_method": payout_profile.payout_method if payout_profile else None,
+        "recent_commissions": [
+            {
+                "id": str(entry.id),
+                "cycle": entry.cycle_number,
+                "rate": str(entry.commission_rate),
+                "captured_amount": str(entry.captured_amount),
+                "commission_amount": str(entry.commission_amount),
+                "currency": entry.currency,
+                "commission_amount_zar": str(entry.commission_amount_zar),
+                "status": entry.status,
+                "created_at": entry.created_at.isoformat(),
+            }
+            for entry in recent_commissions
+        ],
+        "recent_payouts": [
+            {
+                "id": str(item.id),
+                "amount": str(item.amount),
+                "currency": item.currency,
+                "status": item.status,
+                "payout_method": item.payout_method,
+                "paid_at": item.paid_at.isoformat() if item.paid_at else None,
+            }
+            for item in recent_payouts
+        ],
         "benefit_period": {
             "start": current_benefit.period_start.isoformat(),
             "end": current_benefit.period_end.isoformat(),

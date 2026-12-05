@@ -92,7 +92,7 @@ def create_referral_attribution(db: Session, referred_account: Account, referral
 
 
 def get_first_invoice_discount(db: Session, account_id, gross_amount, currency: str):
-    """Apply 10% to the first invoice created for a permanently attributed account."""
+    """Apply 10% until the referred account's first subscription payment succeeds."""
     attribution = db.query(ReferralAttribution).filter(
         ReferralAttribution.referred_account_id == account_id
     ).first()
@@ -100,23 +100,18 @@ def get_first_invoice_discount(db: Session, account_id, gross_amount, currency: 
         return Decimal(str(gross_amount)), Decimal("0.00"), None
 
     # Serialize referred-account checkouts so concurrent attempts cannot both
-    # create a discounted first invoice.
+    # consume the first-payment discount.
     db.query(Account).filter(Account.id == account_id).with_for_update().first()
 
-    prior_discounted_invoice = db.query(PaymentTransaction.id).filter(
+    # Creating an invoice or starting a Card2Crypto payment does not consume
+    # the discount. Only a successfully completed subscription payment does.
+    first_successful_payment = db.query(PaymentTransaction.id).filter(
         PaymentTransaction.account_id == account_id,
         PaymentTransaction.referral_attribution_id == attribution.id,
-        PaymentTransaction.discount_amount > 0,
-        or_(
-            PaymentTransaction.provider_invoice_id.isnot(None),
-            PaymentTransaction.status == "completed",
-            and_(
-                PaymentTransaction.provider == "card2crypto",
-                PaymentTransaction.status.in_(("pending", "processing")),
-            ),
-        ),
+        PaymentTransaction.status == "completed",
+        PaymentTransaction.transaction_type.in_(("initial", "renewal")),
     ).first()
-    if prior_discounted_invoice:
+    if first_successful_payment:
         return Decimal(str(gross_amount)), Decimal("0.00"), attribution
 
     gross = Decimal(str(gross_amount)).quantize(Decimal("0.01"))

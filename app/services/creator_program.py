@@ -977,6 +977,10 @@ def review_creator_commission_risk(db: Session, ledger_entry_id, approved: bool,
     if not entry:
         raise ValueError("Pending creator commission was not found.")
 
+    attribution = db.query(ReferralAttribution).filter(
+        ReferralAttribution.id == entry.referral_attribution_id
+    ).with_for_update().first()
+
     if approved:
         creator = db.query(CreatorProfile).filter(
             CreatorProfile.id == entry.creator_id,
@@ -984,10 +988,23 @@ def review_creator_commission_risk(db: Session, ledger_entry_id, approved: bool,
         ).first()
         if not creator:
             raise ValueError("The associated creator is not approved.")
-        entry.status = "available"
+        if attribution:
+            attribution.risk_flag = False
+            attribution.risk_reason = None
+        pending_entries = db.query(CreatorCommissionLedger).filter(
+            CreatorCommissionLedger.referred_account_id == entry.referred_account_id,
+            CreatorCommissionLedger.status == "pending",
+        ).all()
+        for pending_entry in pending_entries:
+            pending_entry.status = "available"
         action = "creator_commission_risk_approved"
     else:
-        entry.status = "reversed"
+        pending_entries = db.query(CreatorCommissionLedger).filter(
+            CreatorCommissionLedger.referred_account_id == entry.referred_account_id,
+            CreatorCommissionLedger.status == "pending",
+        ).all()
+        for pending_entry in pending_entries:
+            pending_entry.status = "reversed"
         action = "creator_commission_risk_rejected"
 
     db.add(CreatorAuditLog(

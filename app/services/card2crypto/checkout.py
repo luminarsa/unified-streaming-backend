@@ -20,6 +20,7 @@ from app.models.commercial import (
 
 from app.models.payment_transaction import PaymentTransaction
 from app.services.creator_program import get_first_invoice_discount
+from app.services.pricing import minor_units_to_major
 
 from app.services.payment_security import (
     encrypt_payment_token,
@@ -215,14 +216,7 @@ async def create_card2crypto_checkout(
         # 4. Calculate original ZAR amount.
         # --------------------------------------------------
 
-        gross_zar_amount = (
-            Decimal(str(plan.price_minor)) / Decimal("100")
-        )
-
-        gross_zar_amount = gross_zar_amount.quantize(
-            USD_CENT,
-            rounding=ROUND_HALF_UP,
-        )
+        gross_zar_amount = minor_units_to_major(plan.price_minor)
 
         zar_amount, discount_zar, attribution = get_first_invoice_discount(
             db=db,

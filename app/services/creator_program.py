@@ -327,7 +327,7 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
         currency=(transaction.currency or "ZAR").upper(),
         fx_rate_to_zar=fx_rate,
         commission_amount_zar=commission_zar,
-        status="available",
+        status="pending" if attribution.risk_flag else "available",
         description=f"Referral commission for payment cycle {completed_count}",
     )
     db.add(entry)
@@ -455,6 +455,13 @@ def creator_dashboard(db: Session, account_id):
         CreatorCommissionLedger.status == "available",
     ).scalar() or Decimal("0.00")
 
+    pending_zar = db.query(
+        func.coalesce(func.sum(CreatorCommissionLedger.commission_amount_zar), 0)
+    ).filter(
+        CreatorCommissionLedger.creator_id == creator.id,
+        CreatorCommissionLedger.status == "pending",
+    ).scalar() or Decimal("0.00")
+
     reserved_zar = db.query(
         func.coalesce(func.sum(CreatorPayoutAllocation.amount), 0)
     ).join(
@@ -506,6 +513,7 @@ def creator_dashboard(db: Session, account_id):
         "referral_count": referrals,
         "commissioned_customer_count": paid_referrals,
         "available_commission_zar": str(available_zar),
+        "pending_commission_zar": str(pending_zar),
         "reserved_commission_zar": str(reserved_zar),
         "paid_commission_zar": str(paid_zar),
         "recovery_balance_zar": str(creator.debt_balance_zar or Decimal("0.00")),
@@ -958,3 +966,35 @@ def cancel_creator_payout_item(db: Session, payout_item_id, reason: str, actor_a
     ))
     db.commit()
     return item
+
+
+def review_creator_commission_risk(db: Session, ledger_entry_id, approved: bool, reviewer_account_id=None, notes: str | None = None):
+    """Internal administrator review hook for risk-held referral commissions."""
+    entry = db.query(CreatorCommissionLedger).filter(
+        CreatorCommissionLedger.id == ledger_entry_id,
+        CreatorCommissionLedger.status == "pending",
+    ).with_for_update().first()
+    if not entry:
+        raise ValueError("Pending creator commission was not found.")
+
+    if approved:
+        creator = db.query(CreatorProfile).filter(
+            CreatorProfile.id == entry.creator_id,
+            CreatorProfile.status == "approved",
+        ).first()
+        if not creator:
+            raise ValueError("The associated creator is not approved.")
+        entry.status = "available"
+        action = "creator_commission_risk_approved"
+    else:
+        entry.status = "reversed"
+        action = "creator_commission_risk_rejected"
+
+    db.add(CreatorAuditLog(
+        creator_id=entry.creator_id,
+        account_id=reviewer_account_id,
+        action=action,
+        details={"ledger_entry_id": str(entry.id), "referred_account_id": str(entry.referred_account_id), "notes": notes},
+    ))
+    db.commit()
+    return entry

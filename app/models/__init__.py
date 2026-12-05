@@ -51,4 +51,5 @@ from app.models.creator_program import (
     CreatorPayoutItem,
     CreatorPayoutAllocation,
     CreatorAuditLog,
+    CreatorPayoutProfile,
 )

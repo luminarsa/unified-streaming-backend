@@ -172,3 +172,22 @@ class CreatorAuditLog(Base):
     action = Column(String(80), nullable=False)
     details = Column(JSONB, nullable=False, default=dict, server_default="{}")
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class CreatorPayoutProfile(Base):
+    __tablename__ = "creator_payout_profiles"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    creator_id = Column(UUID(as_uuid=True), ForeignKey("creator_profiles.id", ondelete="CASCADE"), nullable=False, unique=True)
+    payout_method = Column(String(30), nullable=False)
+    account_holder_name = Column(String(160), nullable=False)
+    bank_name = Column(String(100))
+    account_number_encrypted = Column(Text)
+    branch_code = Column(String(20))
+    payshap_phone_encrypted = Column(Text)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("payout_method IN ('payshap','capitec','eft')", name="ck_creator_payout_profile_method"),
+    )

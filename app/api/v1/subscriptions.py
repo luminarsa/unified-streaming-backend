@@ -30,6 +30,7 @@ from app.schemas.payment import SubscriptionCheckoutRequest
 from app.services.paypal import create_paypal_checkout
 from app.services.payment_creation import (
     create_subscription_payment,
+    get_plan_paypal_price,
     PaymentCreationError,
 )
 from app.api.v1.dependencies import get_current_account_id
@@ -150,7 +151,14 @@ async def create_subscription_checkout(
         # 5. CREATE PENDING PAYMENT TRANSACTION
         # -----------------------------------------
 
-        gross_amount = Decimal(str(plan.paypal_price))
+        try:
+            gross_amount = get_plan_paypal_price(plan)
+        except PaymentCreationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            )
+
         amount, discount_amount, attribution = get_first_invoice_discount(
             db=db,
             account_id=account.id,

@@ -121,6 +121,7 @@ def apply_for_creator(db: Session, account_id, display_name: str, promotion_desc
         status="pending",
     )
     db.add(application)
+    db.flush()
     db.add(CreatorAuditLog(
         account_id=account_id,
         action="creator_application_submitted",

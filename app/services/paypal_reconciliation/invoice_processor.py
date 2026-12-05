@@ -8,7 +8,10 @@ from sqlalchemy.orm import Session
 
 from app.models.payment_transaction import PaymentTransaction
 from app.models.commercial import Subscription, Plan
-from app.services.creator_program import accrue_creator_commission
+from app.services.creator_program import (
+    accrue_creator_commission,
+    defer_creator_benefit_for_paid_subscription,
+)
 
 
 # ---------------------------------------------------------
@@ -472,6 +475,13 @@ def process_paid_invoice(
         subscription.current_period_end = period_end
 
         subscription.next_billing_at = period_end
+
+        # Keep the complimentary creator benefit queued behind any paid period.
+        defer_creator_benefit_for_paid_subscription(
+            db,
+            transaction.account_id,
+            subscription,
+        )
 
         # Accrue direct-referral commission only after PayPal invoice payment is verified.
         accrue_creator_commission(db, transaction)

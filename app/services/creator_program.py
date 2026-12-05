@@ -404,6 +404,64 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
     return entry
 
 
+def defer_creator_benefit_for_paid_subscription(
+    db: Session,
+    account_id,
+    paid_subscription: Subscription,
+):
+    """Pause the complimentary period while a paid subscription has a later end date."""
+    if (
+        not paid_subscription
+        or paid_subscription.provider == "creator_reward"
+        or not paid_subscription.current_period_end
+    ):
+        return False
+
+    creator = db.query(CreatorProfile).filter(
+        CreatorProfile.account_id == account_id,
+        CreatorProfile.status == "approved",
+    ).first()
+    if not creator:
+        return False
+
+    period = db.query(CreatorBenefitPeriod).filter(
+        CreatorBenefitPeriod.creator_id == creator.id,
+        CreatorBenefitPeriod.processed_at.is_(None),
+    ).order_by(CreatorBenefitPeriod.period_start.asc()).with_for_update().first()
+    if not period or paid_subscription.current_period_end <= period.period_start:
+        return False
+
+    new_start = paid_subscription.current_period_end
+    new_end = new_start + timedelta(days=30)
+    benefit_subscription = db.query(Subscription).filter(
+        Subscription.id == period.subscription_id
+    ).with_for_update().first() if period.subscription_id else None
+
+    period.period_start = new_start
+    period.period_end = new_end
+    period.qualifying_referrals = 0
+    period.renewed = False
+
+    if benefit_subscription:
+        benefit_subscription.status = "pending"
+        benefit_subscription.current_period_start = new_start
+        benefit_subscription.current_period_end = new_end
+        benefit_subscription.next_billing_at = None
+
+    db.add(CreatorAuditLog(
+        creator_id=creator.id,
+        account_id=account_id,
+        action="creator_benefit_deferred_for_paid_subscription",
+        details={
+            "paid_subscription_id": str(paid_subscription.id),
+            "benefit_period_id": str(period.id),
+            "new_period_start": new_start.isoformat(),
+            "new_period_end": new_end.isoformat(),
+        },
+    ))
+    return True
+
+
 def process_creator_benefit_renewals(db: Session) -> dict:
     """Process due 30-day creator benefit periods; safe to run repeatedly."""
     now = datetime.now(timezone.utc)
@@ -415,6 +473,26 @@ def process_creator_benefit_renewals(db: Session) -> dict:
         CreatorBenefitPeriod.processed_at.is_(None),
     ).all()
     for queued_period in queued:
+        queued_creator = db.query(CreatorProfile).filter(
+            CreatorProfile.id == queued_period.creator_id,
+            CreatorProfile.status == "approved",
+        ).first()
+        paid_subscription = None
+        if queued_creator:
+            paid_subscription = db.query(Subscription).filter(
+                Subscription.account_id == queued_creator.account_id,
+                Subscription.status == "active",
+                Subscription.provider != "creator_reward",
+                Subscription.current_period_end > now,
+            ).order_by(Subscription.current_period_end.desc()).first()
+
+        if paid_subscription and defer_creator_benefit_for_paid_subscription(
+            db,
+            queued_creator.account_id,
+            paid_subscription,
+        ):
+            continue
+
         queued_subscription = db.query(Subscription).filter(
             Subscription.id == queued_period.subscription_id
         ).first() if queued_period.subscription_id else None
@@ -434,6 +512,19 @@ def process_creator_benefit_renewals(db: Session) -> dict:
         ).first()
         if not creator:
             period.processed_at = now
+            continue
+
+        paid_subscription = db.query(Subscription).filter(
+            Subscription.account_id == creator.account_id,
+            Subscription.status == "active",
+            Subscription.provider != "creator_reward",
+            Subscription.current_period_end > now,
+        ).order_by(Subscription.current_period_end.desc()).first()
+        if paid_subscription and defer_creator_benefit_for_paid_subscription(
+            db,
+            creator.account_id,
+            paid_subscription,
+        ):
             continue
 
         first_paid = db.query(

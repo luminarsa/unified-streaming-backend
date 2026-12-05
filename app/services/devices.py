@@ -15,6 +15,12 @@ from app.models.identity import (
     RegisteredDevice,
     ProfileLockAuthorizationGrant,
 )
+from app.models.creator_program import (
+    CreatorProfile,
+    ReferralAttribution,
+    CreatorCommissionLedger,
+    CreatorAuditLog,
+)
 from app.services.profile_lock_pin_crypto import (
     encrypt_profile_lock_pin,
 )
@@ -146,6 +152,37 @@ def register_device(
     )
 
     device = db.execute(statement).scalar_one()
+
+    # A referred account registering on a device already registered to its
+    # referring creator is a fraud-risk signal, not automatic proof of abuse.
+    attribution = db.query(ReferralAttribution).filter(
+        ReferralAttribution.referred_account_id == account_id
+    ).first()
+    if attribution:
+        creator = db.query(CreatorProfile).filter(
+            CreatorProfile.id == attribution.creator_id
+        ).first()
+        if creator:
+            shared_creator_device = db.query(RegisteredDevice.id).filter(
+                RegisteredDevice.account_id == creator.account_id,
+                RegisteredDevice.device_installation_id == device_installation_id,
+            ).first()
+            if shared_creator_device:
+                attribution.risk_flag = True
+                attribution.risk_reason = "shared_creator_device"
+                held_entries = db.query(CreatorCommissionLedger).filter(
+                    CreatorCommissionLedger.referred_account_id == account_id,
+                    CreatorCommissionLedger.status == "available",
+                ).all()
+                for entry in held_entries:
+                    entry.status = "pending"
+
+                db.add(CreatorAuditLog(
+                    creator_id=creator.id,
+                    account_id=account_id,
+                    action="referral_shared_device_flagged",
+                    details={"referred_account_id": str(account_id), "device_id": str(device.id)},
+                ))
 
     db.commit()
     db.refresh(device)

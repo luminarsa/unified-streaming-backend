@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from app.models.identity import Account
 from app.models.commercial import Plan, Subscription
 from app.models.payment_transaction import PaymentTransaction
+from app.services.creator_program import get_first_invoice_discount
 
 
 logger = logging.getLogger(__name__)
@@ -25,17 +26,21 @@ class PaymentCreationError(Exception):
 
 def get_plan_paypal_price(plan: Plan) -> Decimal:
     """
-    Prefer paypal_price when configured.
-    Otherwise, convert price_minor from cents to a normal amount.
+    USD is the source price of truth for checkout.
+    price_minor is only the ZAR display price and is never a checkout fallback.
     """
 
     try:
-        if plan.paypal_price is not None:
-            amount = Decimal(str(plan.paypal_price))
-        else:
-            amount = Decimal(str(plan.price_minor)) / Decimal("100")
+        if plan.paypal_price is None:
+            raise PaymentCreationError(
+                "This plan does not have a USD checkout price configured."
+            )
+        if (plan.paypal_currency or "").upper() != "USD":
+            raise PaymentCreationError(
+                "Subscription checkout requires the plan's USD price."
+            )
 
-        amount = amount.quantize(Decimal("0.01"))
+        amount = Decimal(str(plan.paypal_price)).quantize(Decimal("0.01"))
 
     except (InvalidOperation, TypeError, ValueError):
         raise PaymentCreationError(
@@ -421,25 +426,21 @@ async def create_subscription_payment(
             "The selected plan does not exist or is inactive."
         )
 
-    amount = get_plan_paypal_price(plan)
+    gross_amount = get_plan_paypal_price(plan)
 
-    currency = (
-        plan.paypal_currency
-        if plan.paypal_currency
-        else plan.currency
+    currency = (plan.paypal_currency or "").upper()
+    if currency != "USD":
+        raise PaymentCreationError(
+            "Subscription checkout requires a plan configured with USD pricing."
+        )
+
+    # Apply the creator's one-time discount to the first paid invoice only.
+    amount, discount_amount, attribution = get_first_invoice_discount(
+        db=db,
+        account_id=account.id,
+        gross_amount=gross_amount,
+        currency=currency,
     )
-
-    if not currency:
-        raise PaymentCreationError(
-            "The selected plan does not have a currency configured."
-        )
-
-    currency = currency.upper()
-
-    if len(currency) != 3:
-        raise PaymentCreationError(
-            "The plan has an invalid currency."
-        )
 
     # -----------------------------------------------------
     # E. CREATE PENDING SUBSCRIPTION AND TRANSACTION
@@ -462,6 +463,9 @@ async def create_subscription_payment(
         provider="paypal",
         transaction_type="initial",
         amount=amount,
+        gross_amount=gross_amount,
+        discount_amount=discount_amount,
+        referral_attribution_id=attribution.id if attribution else None,
         currency=currency,
         status="pending",
     )

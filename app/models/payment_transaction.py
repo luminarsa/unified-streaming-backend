@@ -94,6 +94,15 @@ class PaymentTransaction(Base):
         nullable=False,
     )
 
+    # Referral discount snapshot for the first eligible invoice.
+    gross_amount = Column(Numeric(12, 2))
+    discount_amount = Column(Numeric(12, 2), nullable=False, default=0, server_default="0")
+    referral_attribution_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("referral_attributions.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+
     # Payment amount and currency.
     amount = Column(
         Numeric(12, 2),

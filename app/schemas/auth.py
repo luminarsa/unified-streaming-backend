@@ -101,7 +101,7 @@ class RegisterRequest(BaseModel):
     referral_code: str | None = Field(
         default=None,
         min_length=3,
-        max_length=15,
+        max_length=30,
     )
 
     primary_profile: PrimaryProfileCreate

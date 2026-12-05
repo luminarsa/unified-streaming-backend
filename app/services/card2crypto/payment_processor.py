@@ -13,6 +13,10 @@ from app.models.commercial import (
     Subscription,
 )
 from app.models.payment_transaction import PaymentTransaction
+from app.services.creator_program import (
+    accrue_creator_commission,
+    defer_creator_benefit_for_paid_subscription,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -258,6 +262,17 @@ def process_card2crypto_payment(
         subscription.current_period_end = period_end
         subscription.next_billing_at = period_end
         subscription.grace_period_ends_at = None
+
+        # Keep the complimentary creator benefit queued behind any paid period.
+        defer_creator_benefit_for_paid_subscription(
+            db,
+            transaction.account_id,
+            subscription,
+        )
+
+        # Accrue direct-referral commission after the callback has been authenticated
+        # and the received payment amount has passed validation.
+        accrue_creator_commission(db, transaction)
 
         # --------------------------------------------------
         # 11. Commit everything together.

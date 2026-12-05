@@ -15,6 +15,12 @@ from app.models.identity import (
     RegisteredDevice,
     ProfileLockAuthorizationGrant,
 )
+from app.models.creator_program import (
+    CreatorProfile,
+    ReferralAttribution,
+    CreatorCommissionLedger,
+    CreatorAuditLog,
+)
 from app.services.profile_lock_pin_crypto import (
     encrypt_profile_lock_pin,
 )
@@ -146,6 +152,57 @@ def register_device(
     )
 
     device = db.execute(statement).scalar_one()
+
+    # A creator and a directly referred account registering the same installation
+    # is a risk signal, not automatic proof of abuse. Check both sign-in orders.
+    attributions_to_flag = []
+
+    referred_attribution = db.query(ReferralAttribution).filter(
+        ReferralAttribution.referred_account_id == account_id
+    ).first()
+    if referred_attribution:
+        referring_creator = db.query(CreatorProfile).filter(
+            CreatorProfile.id == referred_attribution.creator_id
+        ).first()
+        if referring_creator:
+            creator_has_device = db.query(RegisteredDevice.id).filter(
+                RegisteredDevice.account_id == referring_creator.account_id,
+                RegisteredDevice.device_installation_id == device_installation_id,
+            ).first()
+            if creator_has_device:
+                attributions_to_flag.append(referred_attribution)
+
+    current_creator = db.query(CreatorProfile).filter(
+        CreatorProfile.account_id == account_id
+    ).first()
+    if current_creator:
+        creator_referrals = db.query(ReferralAttribution).filter(
+            ReferralAttribution.creator_id == current_creator.id
+        ).all()
+        for referral in creator_referrals:
+            referred_has_device = db.query(RegisteredDevice.id).filter(
+                RegisteredDevice.account_id == referral.referred_account_id,
+                RegisteredDevice.device_installation_id == device_installation_id,
+            ).first()
+            if referred_has_device:
+                attributions_to_flag.append(referral)
+
+    for flagged_attribution in attributions_to_flag:
+        flagged_attribution.risk_flag = True
+        flagged_attribution.risk_reason = "shared_creator_device"
+        held_entries = db.query(CreatorCommissionLedger).filter(
+            CreatorCommissionLedger.referred_account_id == flagged_attribution.referred_account_id,
+            CreatorCommissionLedger.status == "available",
+        ).all()
+        for entry in held_entries:
+            entry.status = "pending"
+
+        db.add(CreatorAuditLog(
+            creator_id=flagged_attribution.creator_id,
+            account_id=flagged_attribution.referred_account_id,
+            action="referral_shared_device_flagged",
+            details={"referred_account_id": str(flagged_attribution.referred_account_id), "device_id": str(device.id)},
+        ))
 
     db.commit()
     db.refresh(device)

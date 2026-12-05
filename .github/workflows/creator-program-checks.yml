@@ -1,0 +1,210 @@
+name: Creator Programme Checks
+
+on:
+  push:
+    branches:
+      - feature/creator-referral-program
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  python-checks:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: lumina
+          POSTGRES_PASSWORD: lumina_test_password
+          POSTGRES_DB: lumina_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U lumina -d lumina_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install application and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest pglast
+
+      - name: Compile Python source
+        run: python -m compileall -q app tests
+
+      - name: Run unit and smoke tests
+        run: pytest -q
+
+      - name: Execute migration against temporary PostgreSQL
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGDATABASE: lumina_test
+          PGUSER: lumina
+          PGPASSWORD: lumina_test_password
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import psycopg
+
+          connection = psycopg.connect(
+              host=os.environ["PGHOST"],
+              port=os.environ["PGPORT"],
+              dbname=os.environ["PGDATABASE"],
+              user=os.environ["PGUSER"],
+              password=os.environ["PGPASSWORD"],
+          )
+
+          baseline_sql = """
+          CREATE TABLE accounts (
+              id UUID PRIMARY KEY,
+              referral_code_used VARCHAR(15)
+          );
+          CREATE TABLE subscriptions (
+              id UUID PRIMARY KEY
+          );
+          CREATE TABLE payment_transactions (
+              id UUID PRIMARY KEY
+          );
+          """
+
+          migration = Path("database/sql/creator_program.sql").read_text(encoding="utf-8")
+          marketing_migration = Path(
+              "database/sql/creator_application_marketing_channels.sql"
+          ).read_text(encoding="utf-8")
+
+          with connection.cursor() as cursor:
+              cursor.execute(baseline_sql)
+              cursor.execute(migration, prepare=False)
+              cursor.execute(marketing_migration, prepare=False)
+              connection.commit()
+
+              # Both migrations must be safe to rerun without duplicate objects.
+              cursor.execute(migration, prepare=False)
+              cursor.execute(marketing_migration, prepare=False)
+              connection.commit()
+
+              cursor.execute(
+                  """
+                  SELECT table_name
+                  FROM information_schema.tables
+                  WHERE table_schema = 'public'
+                    AND table_name IN (
+                      'creator_applications',
+                      'creator_profiles',
+                      'creator_referral_codes',
+                      'referral_attributions',
+                      'creator_commission_ledger',
+                      'creator_benefit_periods',
+                      'creator_payout_batches',
+                      'creator_payout_items',
+                      'creator_payout_allocations',
+                      'creator_payout_profiles',
+                      'creator_audit_logs',
+                      'creator_application_marketing_channels'
+                    )
+                  """
+              )
+              creator_tables = {row[0] for row in cursor.fetchall()}
+
+              expected_tables = {
+                  "creator_applications",
+                  "creator_profiles",
+                  "creator_referral_codes",
+                  "referral_attributions",
+                  "creator_commission_ledger",
+                  "creator_benefit_periods",
+                  "creator_payout_batches",
+                  "creator_payout_items",
+                  "creator_payout_allocations",
+                  "creator_payout_profiles",
+                  "creator_audit_logs",
+                  "creator_application_marketing_channels",
+              }
+              missing = expected_tables - creator_tables
+              assert not missing, f"Missing creator tables: {sorted(missing)}"
+
+              cursor.execute(
+                  """
+                  SELECT character_maximum_length
+                  FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'accounts'
+                    AND column_name = 'referral_code_used'
+                  """
+              )
+              assert cursor.fetchone()[0] == 30
+
+              cursor.execute(
+                  """
+                  SELECT column_name
+                  FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'payment_transactions'
+                  """
+              )
+              payment_columns = {row[0] for row in cursor.fetchall()}
+              assert {"gross_amount", "discount_amount", "referral_attribution_id"} <= payment_columns
+
+              cursor.execute(
+                  """
+                  SELECT column_name, is_nullable
+                  FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'creator_commission_ledger'
+                  """
+              )
+              ledger_columns = {row[0]: row[1] for row in cursor.fetchall()}
+              assert ledger_columns["commission_amount_zar"] == "YES"
+              assert ledger_columns["fx_rate_to_zar"] == "YES"
+
+              cursor.execute(
+                  """
+                  SELECT column_name
+                  FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'creator_payout_batches'
+                  """
+              )
+              payout_columns = {row[0] for row in cursor.fetchall()}
+              assert "usd_to_zar_rate" in payout_columns
+
+          connection.close()
+          print("Creator migration executed twice successfully against PostgreSQL.")
+          PY
+
+      - name: Validate PostgreSQL migration syntax
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from pglast import parse_sql
+
+          migration = Path("database/sql/creator_program.sql").read_text(encoding="utf-8")
+          marketing_migration = Path(
+              "database/sql/creator_application_marketing_channels.sql"
+          ).read_text(encoding="utf-8")
+          statements = parse_sql(migration) + parse_sql(marketing_migration)
+          assert statements, "Creator programme migrations contain no SQL statements."
+          print(f"PostgreSQL parser accepted {len(statements)} statements.")
+          PY
+
+      - name: Import FastAPI application
+        env:
+          PAYMENT_ENCRYPTION_KEY: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        run: python -c "from app.main import app; print(f'Loaded {len(app.routes)} FastAPI routes')"

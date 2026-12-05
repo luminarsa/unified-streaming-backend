@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.models.commercial import Plan, PlanEntitlement
 from app.models.platform_config import StreamingPlatform
 from app.schemas.plans import PlanCreateRequest
+from app.services.pricing import minor_units_to_major
 
 
 from app.models.commercial import (
@@ -77,7 +78,7 @@ def _plan_data(db: Session, plan: Plan) -> dict:
         "category": plan.category,
         "code": plan.code,
         "name": plan.name,
-        "price_minor": (plan.price_minor / 1000),
+        "price_minor": minor_units_to_major(plan.price_minor),
         "currency": plan.currency,
         "paypal_price": plan.paypal_price,
         "paypal_curreny": plan.paypal_currency,
@@ -168,14 +169,31 @@ def get_account_subscription(
     db: Session,
     account_id: UUID,
 ) -> dict:
-    subscription = db.scalar(
+    subscriptions = db.scalars(
         select(Subscription)
         .where(Subscription.account_id == account_id)
         .order_by(
             Subscription.created_at.desc(),
             Subscription.id.desc(),
         )
-        .limit(1)
+    ).all()
+
+    active_paid = next(
+        (
+            item for item in subscriptions
+            if item.provider != "creator_reward" and subscription_has_access(item)
+        ),
+        None,
+    )
+    active_creator_reward = next(
+        (
+            item for item in subscriptions
+            if item.provider == "creator_reward" and subscription_has_access(item)
+        ),
+        None,
+    )
+    subscription = active_paid or active_creator_reward or (
+        subscriptions[0] if subscriptions else None
     )
 
     if subscription is None:
@@ -329,19 +347,30 @@ def get_account_entitlements(
     This function can be called by the platform home service and
     the live TV service. It does not trust client-supplied plan IDs.
     """
-    subscription = db.scalar(
+    subscriptions = db.scalars(
         select(Subscription)
         .where(
             Subscription.account_id == account_id,
             Subscription.status == "active",
         )
         .order_by(Subscription.created_at.desc())
+    ).all()
+
+    eligible = [
+        item for item in subscriptions
+        if subscription_has_access(item)
+    ]
+    paid_subscriptions = [
+        item for item in eligible
+        if item.provider != "creator_reward"
+    ]
+    subscription = (
+        paid_subscriptions[0]
+        if paid_subscriptions
+        else (eligible[0] if eligible else None)
     )
 
-    if (
-        subscription is None
-        or not subscription_has_access(subscription)
-    ):
+    if subscription is None:
         return {
             "has_subscription": False,
             "plan_id": None,

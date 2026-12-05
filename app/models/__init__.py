@@ -40,4 +40,17 @@ from app.models.telemetry import (
 )
 from app.models.payment_method import PaymentMethod
 from app.models.payment_transaction import PaymentTransaction
-from app.models.paypal_webhook_event import PayPalWebhookEvent
+from app.models.creator_program import (
+    CreatorApplication,
+    CreatorProfile,
+    CreatorReferralCode,
+    ReferralAttribution,
+    CreatorCommissionLedger,
+    CreatorBenefitPeriod,
+    CreatorPayoutBatch,
+    CreatorPayoutItem,
+    CreatorPayoutAllocation,
+    CreatorAuditLog,
+    CreatorPayoutProfile,
+    CreatorApplicationMarketingChannel,
+)

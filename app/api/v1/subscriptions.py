@@ -30,9 +30,11 @@ from app.schemas.payment import SubscriptionCheckoutRequest
 from app.services.paypal import create_paypal_checkout
 from app.services.payment_creation import (
     create_subscription_payment,
+    get_plan_paypal_price,
     PaymentCreationError,
 )
 from app.api.v1.dependencies import get_current_account_id
+from app.services.creator_program import get_first_invoice_discount
 
 
 router = APIRouter(tags=["Subscriptions"])
@@ -63,23 +65,6 @@ def get_authenticated_account_id(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid account identity in access token.",
         )
-
-@router.get("/paypal/inspect-identity")
-async def inspect_paypal_account(
-    account_id: str = Depends(get_current_account_id),
-):
-    try:
-        return await inspect_paypal_identity()
-
-    except PayPalError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
-    return {
-        "identity": await inspect_paypal_identity(),
-        "configuration": get_paypal_diagnostics(),
-    }
 
 # ---------------------------------------------------------
 # PAYPAL SUBSCRIPTION CHECKOUT
@@ -166,11 +151,29 @@ async def create_subscription_checkout(
         # 5. CREATE PENDING PAYMENT TRANSACTION
         # -----------------------------------------
 
+        try:
+            gross_amount = get_plan_paypal_price(plan)
+        except PaymentCreationError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=str(exc),
+            )
+
+        amount, discount_amount, attribution = get_first_invoice_discount(
+            db=db,
+            account_id=account.id,
+            gross_amount=gross_amount,
+            currency="USD",
+        )
+
         transaction = PaymentTransaction(
             subscription_id=subscription.id,
             account_id=account.id,
             transaction_type="initial",
-            amount=plan.paypal_price,
+            amount=amount,
+            gross_amount=gross_amount,
+            discount_amount=discount_amount,
+            referral_attribution_id=attribution.id if attribution else None,
             currency="USD",
             status="pending",
             provider="paypal",

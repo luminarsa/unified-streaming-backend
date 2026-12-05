@@ -36,6 +36,15 @@ class EntitlementService:
                 continue
             eligible.append((sub, plan))
 
+        # A complimentary creator plan must never supersede a paid plan
+        # if both happen to be active during a billing transition.
+        paid_eligible = [
+            pair for pair in eligible
+            if pair[0].provider != "creator_reward"
+        ]
+        if paid_eligible:
+            eligible = paid_eligible
+
         for sub, plan in eligible:
             has_entitlement = db.scalar(select(PlanEntitlement.plan_id).where(
                 PlanEntitlement.plan_id == plan.id, PlanEntitlement.platform_id == platform.id))

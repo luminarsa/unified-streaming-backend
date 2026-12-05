@@ -19,6 +19,8 @@ from app.models.commercial import (
 )
 
 from app.models.payment_transaction import PaymentTransaction
+from app.services.creator_program import get_first_invoice_discount
+from app.services.pricing import minor_units_to_major
 
 from app.services.payment_security import (
     encrypt_payment_token,
@@ -26,7 +28,6 @@ from app.services.payment_security import (
 )
 
 from app.services.card2crypto.client import (
-    convert_zar_to_usd,
     create_payment_wallet,
     Card2CryptoError,
 )
@@ -72,8 +73,9 @@ async def create_card2crypto_checkout(
 
     This function:
     1. Validates the account and plan.
-    2. Converts the plan price from ZAR to USD.
-    3. Creates a pending Lumina subscription.
+    2. Uses the plan's configured USD price and applies any referral discount in USD.
+    3. Keeps the plan's ZAR price only as a customer-facing display snapshot.
+    4. Creates a pending Lumina subscription.
     4. Creates a pending payment transaction.
     5. Generates a Card2Crypto payment wallet.
     6. Stores the provider payment information.
@@ -205,40 +207,43 @@ async def create_card2crypto_checkout(
                 "Card2Crypto currently supports monthly subscriptions only."
             )
 
-        if plan.currency != "ZAR":
+        if plan.paypal_price is None or (plan.paypal_currency or "").upper() != "USD":
             raise ValueError(
-                "Card2Crypto checkout currently requires ZAR plans."
+                "This plan is missing its USD checkout price."
             )
 
         # --------------------------------------------------
-        # 4. Calculate original ZAR amount.
+        # 4. Use the configured USD price as the source of truth.
         # --------------------------------------------------
 
-        zar_amount = (
-            Decimal(str(plan.price_minor)) / Decimal("1000")
+        gross_usd_amount = _money(Decimal(str(plan.paypal_price)))
+        usd_amount, discount_usd, attribution = get_first_invoice_discount(
+            db=db,
+            account_id=account.id,
+            gross_amount=gross_usd_amount,
+            currency="USD",
         )
 
-        zar_amount = zar_amount.quantize(
-            USD_CENT,
+        if usd_amount <= 0:
+            raise ValueError(
+                "The subscription plan USD price must be greater than zero."
+            )
+
+        # ZAR is retained only as the customer-facing display amount.
+        # It does not determine the checkout amount or creator commission.
+        gross_zar_amount = minor_units_to_major(plan.price_minor)
+        zar_amount = (
+            gross_zar_amount - (gross_zar_amount * Decimal("0.10")).quantize(
+                Decimal("0.01"),
+                rounding=ROUND_HALF_UP,
+            )
+            if discount_usd > 0
+            else gross_zar_amount
+        )
+        exchange_rate = (zar_amount / usd_amount).quantize(
+            Decimal("0.00000001"),
             rounding=ROUND_HALF_UP,
         )
-
-        if zar_amount <= 0:
-            raise ValueError(
-                "The subscription plan price must be greater than zero."
-            )
-
-        # --------------------------------------------------
-        # 5. Convert ZAR to USD.
-        # --------------------------------------------------
-
-        conversion = await convert_zar_to_usd(zar_amount)
-
-        usd_amount = _money(
-            conversion["usd_amount"]
-        )
-
-        exchange_rate = conversion["exchange_rate"]
 
         minimum_usd = max(
             Decimal(str(plan.card2crypto_minimum_usd)),
@@ -247,7 +252,7 @@ async def create_card2crypto_checkout(
 
         if usd_amount < minimum_usd:
             raise ValueError(
-                f"Card2Crypto PayPal requires a minimum payment of "
+                f"Card2Crypto requires a minimum payment of "
                 f"${minimum_usd:.2f} USD. Your checkout amount is "
                 f"${usd_amount:.2f} USD."
             )
@@ -270,12 +275,17 @@ async def create_card2crypto_checkout(
         # 7. Create pending payment transaction.
         # --------------------------------------------------
 
+        discount_usd_amount = discount_usd
+
         transaction = PaymentTransaction(
             account_id=account.id,
             subscription_id=subscription.id,
             transaction_type="initial",
             provider="card2crypto",
             amount=usd_amount,
+            gross_amount=gross_usd_amount,
+            discount_amount=discount_usd_amount,
+            referral_attribution_id=attribution.id if attribution else None,
             currency="USD",
             status="pending",
             idempotency_key=idempotency_key,
@@ -389,7 +399,9 @@ async def create_card2crypto_checkout(
             "currency": "USD",
             "original_amount": str(zar_amount),
             "original_currency": "ZAR",
-            "exchange_rate": str(exchange_rate),
+            "display_amount": str(zar_amount),
+            "display_currency": "ZAR",
+            "original_currency": "ZAR",
             "payment_status": "pending",
         }
 

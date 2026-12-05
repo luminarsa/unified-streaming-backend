@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS creator_commission_ledger (
     creator_id UUID NOT NULL REFERENCES creator_profiles(id) ON DELETE RESTRICT,
     referred_account_id UUID NOT NULL REFERENCES accounts(id) ON DELETE RESTRICT,
     referral_attribution_id UUID NOT NULL REFERENCES referral_attributions(id) ON DELETE RESTRICT,
-    payment_transaction_id UUID NOT NULL UNIQUE REFERENCES payment_transactions(id) ON DELETE RESTRICT,
+    payment_transaction_id UUID UNIQUE REFERENCES payment_transactions(id) ON DELETE RESTRICT,
     cycle_number INTEGER NOT NULL CHECK (cycle_number BETWEEN 1 AND 3),
     commission_rate NUMERIC(6,4) NOT NULL CHECK (commission_rate BETWEEN 0 AND 1),
     captured_amount NUMERIC(12,2) NOT NULL CHECK (captured_amount >= 0),

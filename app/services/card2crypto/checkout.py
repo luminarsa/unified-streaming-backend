@@ -252,7 +252,7 @@ async def create_card2crypto_checkout(
 
         if usd_amount < minimum_usd:
             raise ValueError(
-                f"Card2Crypto PayPal requires a minimum payment of "
+                f"Card2Crypto requires a minimum payment of "
                 f"${minimum_usd:.2f} USD. Your checkout amount is "
                 f"${usd_amount:.2f} USD."
             )
@@ -397,6 +397,8 @@ async def create_card2crypto_checkout(
             "checkout_url": checkout_url,
             "amount": str(usd_amount),
             "currency": "USD",
+            "original_amount": str(zar_amount),
+            "original_currency": "ZAR",
             "display_amount": str(zar_amount),
             "display_currency": "ZAR",
             "original_currency": "ZAR",

@@ -1,4 +1,3 @@
-
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -9,9 +8,13 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/streaming_demo"
 
+    # Dedicated signing key for administrator JWTs. Must differ from JWT_SECRET_KEY.
+    admin_jwt_secret: str = ""
+    admin_session_hours: int = 12
+
     # TMDB
     tmdb_api_base: str = "https://api.themoviedb.org/3"
-    tmdb_api_read_access_token: str = "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJlZDE5Nzg1YTc2ZTA3ZWY1ZTgyMGY4ZDJmOTc5ZDI5YyIsIm5iZiI6MTcwMTczMTg5Ni44OTEsInN1YiI6IjY1NmU1ZTM4ODg2MzQ4MDBhZGU0YmVjZiIsInNjb3BlcyI6WyJhcGlfcmVhZCJdLCJ2ZXJzaW9uIjoxfQ.s6KTNKs6pjyUKrt5p_VmaqHW1zZXHikmNzZyxCrTd10"
+    tmdb_api_read_access_token: str = "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJlZDE5Nzg1YTc2ZTA3ZWY1ZTgyMGY4ZDJmOTc5ZDI5YyIsIm5iZiI6MTcwMTczMTg5Ni44OTE s6KTNKs6pjyUKrt5p_VmaqHW1zZXHikmNzZyxCrTd10"
     tmdb_region: str = "US"
     tmdb_language: str = "en-US"
     tmdb_timeout_seconds: float = 40.0
@@ -53,14 +56,3 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
-
-
-import logging
-
-import redis
-from redis.exceptions import RedisError
-
-from app.core.config import settings
-
-
-logger = logging.getLogger(__name__)

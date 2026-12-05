@@ -633,6 +633,8 @@ def mark_creator_payout_paid(db: Session, payout_item_id, payout_method: str, pa
     item.payout_reference = payout_reference.strip()
     item.paid_at = datetime.now(timezone.utc)
 
+    db.flush()
+
     db.add(CreatorAuditLog(
         creator_id=item.creator_id,
         account_id=actor_account_id,

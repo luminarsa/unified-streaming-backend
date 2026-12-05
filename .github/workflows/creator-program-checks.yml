@@ -155,6 +155,29 @@ jobs:
               payment_columns = {row[0] for row in cursor.fetchall()}
               assert {"gross_amount", "discount_amount", "referral_attribution_id"} <= payment_columns
 
+              cursor.execute(
+                  """
+                  SELECT column_name, is_nullable
+                  FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'creator_commission_ledger'
+                  """
+              )
+              ledger_columns = {row[0]: row[1] for row in cursor.fetchall()}
+              assert ledger_columns["commission_amount_zar"] == "YES"
+              assert ledger_columns["fx_rate_to_zar"] == "YES"
+
+              cursor.execute(
+                  """
+                  SELECT column_name
+                  FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'creator_payout_batches'
+                  """
+              )
+              payout_columns = {row[0] for row in cursor.fetchall()}
+              assert "usd_to_zar_rate" in payout_columns
+
           connection.close()
           print("Creator migration executed twice successfully against PostgreSQL.")
           PY

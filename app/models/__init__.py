@@ -1,3 +1,4 @@
+from app.models.email_verification import EmailVerification
 from app.models.identity import (
     Account,
     Profile,

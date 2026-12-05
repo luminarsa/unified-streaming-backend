@@ -212,6 +212,7 @@ def _mock_query(first=None, scalar=None):
     query = MagicMock()
     query.filter.return_value = query
     query.with_for_update.return_value = query
+    query.order_by.return_value = query
     query.first.return_value = first
     query.scalar.return_value = scalar
     return query
@@ -322,3 +323,64 @@ def test_creator_commission_is_not_created_for_unpaid_or_addon_transactions():
     assert accrue_creator_commission(db, unpaid) is None
     assert accrue_creator_commission(db, addon) is None
     db.query.assert_not_called()
+
+
+
+def test_card2crypto_commission_uses_actual_received_stablecoin_amount():
+    attribution = SimpleNamespace(
+        id=uuid4(),
+        creator_id=uuid4(),
+        risk_flag=False,
+    )
+    creator = SimpleNamespace(id=attribution.creator_id, status="approved")
+    transaction = SimpleNamespace(
+        id=uuid4(),
+        account_id=uuid4(),
+        subscription_id=uuid4(),
+        transaction_type="initial",
+        status="completed",
+        currency="USD",
+        amount=Decimal("10.00"),
+    )
+    card_payment = SimpleNamespace(value_coin=Decimal("9.00"))
+
+    db = MagicMock()
+    db.query.side_effect = [
+        _mock_query(first=attribution),
+        _mock_query(first=creator),
+        _mock_query(first=None),
+        _mock_query(scalar=1),
+        _mock_query(first=card_payment),
+    ]
+
+    result = accrue_creator_commission(db, transaction)
+
+    assert result.captured_amount == Decimal("9.00")
+    assert result.commission_amount == Decimal("1.80")
+    assert result.commission_rate == Decimal("0.20")
+
+
+def test_creator_dashboard_returns_application_details_before_approval():
+    from app.services.creator_program import creator_dashboard
+
+    application = SimpleNamespace(
+        id=uuid4(),
+        status="pending",
+        display_name="Lumina Reviewer",
+        promotion_description="Streaming reviews",
+        created_at=datetime(2026, 12, 5, tzinfo=timezone.utc),
+        reviewed_at=None,
+    )
+    db = MagicMock()
+    db.query.side_effect = [
+        _mock_query(first=None),
+        _mock_query(first=application),
+    ]
+
+    result = creator_dashboard(db, uuid4())
+
+    assert result["creator_status"] == "pending"
+    assert result["application"]["id"] == str(application.id)
+    assert result["application"]["display_name"] == "Lumina Reviewer"
+    assert result["application"]["submitted_at"] == application.created_at.isoformat()
+    assert result["application"]["reviewed_at"] is None

@@ -195,3 +195,27 @@ class CreatorPayoutProfile(Base):
     __table_args__ = (
         CheckConstraint("payout_method IN ('payshap','capitec','eft')", name="ck_creator_payout_profile_method"),
     )
+
+
+class CreatorApplicationMarketingChannel(Base):
+    __tablename__ = "creator_application_marketing_channels"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    application_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("creator_applications.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    platform = Column(String(20), nullable=False)
+    platform_username = Column(String(100), nullable=False)
+    followers = Column(Integer, nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("application_id", "platform", name="uq_creator_application_marketing_platform"),
+        CheckConstraint(
+            "platform IN ('tiktok','facebook','instagram','twitch','kick')",
+            name="ck_creator_application_marketing_platform",
+        ),
+        CheckConstraint("followers >= 0", name="ck_creator_application_marketing_followers"),
+    )

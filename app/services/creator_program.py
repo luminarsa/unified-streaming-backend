@@ -63,13 +63,31 @@ def create_referral_attribution(db: Session, referred_account: Account, referral
     if same_email or same_phone:
         raise HTTPException(status_code=422, detail="You cannot use your own referral code.")
 
+    duplicate_phone = False
+    if referred_account.phone_number:
+        duplicate_phone = db.query(Account.id).filter(
+            Account.phone_number == referred_account.phone_number,
+            Account.id != referred_account.id,
+        ).first() is not None
+
     attribution = ReferralAttribution(
         referred_account_id=referred_account.id,
         creator_id=creator.id,
         referral_code_id=code_record.id,
+        risk_flag=duplicate_phone,
+        risk_reason="phone_number_already_used" if duplicate_phone else None,
     )
     db.add(attribution)
     db.flush()
+
+    if duplicate_phone:
+        db.add(CreatorAuditLog(
+            creator_id=creator.id,
+            account_id=referred_account.id,
+            action="referral_duplicate_phone_flagged",
+            details={"referred_account_id": str(referred_account.id)},
+        ))
+
     return attribution
 
 

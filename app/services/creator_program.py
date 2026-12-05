@@ -107,8 +107,8 @@ def get_first_invoice_discount(db: Session, account_id, gross_amount, currency: 
     # the discount. Only a successfully completed subscription payment does.
     first_successful_payment = db.query(PaymentTransaction.id).filter(
         PaymentTransaction.account_id == account_id,
-        PaymentTransaction.referral_attribution_id == attribution.id,
         PaymentTransaction.status == "completed",
+        PaymentTransaction.currency == "USD",
         PaymentTransaction.transaction_type.in_(("initial", "renewal")),
     ).first()
     if first_successful_payment:

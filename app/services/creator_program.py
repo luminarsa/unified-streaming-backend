@@ -18,7 +18,8 @@ logger = logging.getLogger(__name__)
 from app.models.creator_program import (
     CreatorApplication, CreatorProfile, CreatorReferralCode,
     ReferralAttribution, CreatorCommissionLedger, CreatorBenefitPeriod,
-    CreatorAuditLog, CreatorPayoutProfile, CreatorPayoutBatch, CreatorPayoutItem, CreatorPayoutAllocation
+    CreatorAuditLog, CreatorPayoutProfile, CreatorPayoutBatch, CreatorPayoutItem, CreatorPayoutAllocation,
+    CreatorApplicationMarketingChannel,
 )
 
 
@@ -119,7 +120,7 @@ def get_first_invoice_discount(db: Session, account_id, gross_amount, currency: 
     return gross - discount, discount, attribution
 
 
-def apply_for_creator(db: Session, account_id, display_name: str, promotion_description: str | None):
+def apply_for_creator(\n    db: Session,\n    account_id,\n    display_name: str,\n    promotion_description: str | None,\n    marketing_channels: list[dict],\n):
     account = db.query(Account).filter(Account.id == account_id, Account.status == "active").first()
     if not account:
         raise HTTPException(status_code=404, detail="Active account not found.")
@@ -135,6 +136,25 @@ def apply_for_creator(db: Session, account_id, display_name: str, promotion_desc
     if pending:
         raise HTTPException(status_code=409, detail="You already have a pending creator application.")
 
+    allowed_platforms = {"tiktok", "facebook", "instagram", "twitch", "kick"}
+    if not marketing_channels:
+        raise HTTPException(status_code=422, detail="Select at least one marketing platform.")
+
+    selected_platforms = set()
+    for channel in marketing_channels:
+        platform = (channel.get("platform") or "").strip().lower()
+        username = (channel.get("platform_username") or "").strip()
+        followers = channel.get("followers")
+        if platform not in allowed_platforms:
+            raise HTTPException(status_code=422, detail="One or more marketing platforms are invalid.")
+        if platform in selected_platforms:
+            raise HTTPException(status_code=422, detail="Each marketing platform can only be submitted once.")
+        if not username:
+            raise HTTPException(status_code=422, detail="A username is required for every selected platform.")
+        if isinstance(followers, bool) or not isinstance(followers, int) or followers < 0:
+            raise HTTPException(status_code=422, detail="Follower counts must be whole numbers of zero or more.")
+        selected_platforms.add(platform)
+
     application = CreatorApplication(
         account_id=account_id,
         display_name=display_name.strip(),
@@ -143,10 +163,23 @@ def apply_for_creator(db: Session, account_id, display_name: str, promotion_desc
     )
     db.add(application)
     db.flush()
+
+    for channel in marketing_channels:
+        db.add(CreatorApplicationMarketingChannel(
+            application_id=application.id,
+            platform=channel["platform"].strip().lower(),
+            platform_username=channel["platform_username"].strip(),
+            followers=channel["followers"],
+        ))
+
     db.add(CreatorAuditLog(
         account_id=account_id,
         action="creator_application_submitted",
-        details={"application_id": str(application.id), "display_name": display_name.strip()},
+        details={
+            "application_id": str(application.id),
+            "display_name": display_name.strip(),
+            "marketing_platforms": sorted(selected_platforms),
+        },
     ))
     db.commit()
     db.refresh(application)
@@ -583,6 +616,10 @@ def creator_dashboard(db: Session, account_id):
             CreatorApplication.account_id == account_id
         ).order_by(CreatorApplication.created_at.desc()).first()
 
+        marketing_channels = db.query(CreatorApplicationMarketingChannel).filter(
+            CreatorApplicationMarketingChannel.application_id == application.id
+        ).order_by(CreatorApplicationMarketingChannel.platform.asc()).all() if application else []
+
         return {
             "creator_status": application.status if application else "not_applied",
             "application": {
@@ -590,6 +627,14 @@ def creator_dashboard(db: Session, account_id):
                 "status": application.status,
                 "display_name": application.display_name,
                 "promotion_description": application.promotion_description,
+                "marketing_channels": [
+                    {
+                        "platform": channel.platform,
+                        "platform_username": channel.platform_username,
+                        "followers": channel.followers,
+                    }
+                    for channel in marketing_channels
+                ],
                 "submitted_at": application.created_at.isoformat() if application.created_at else None,
                 "reviewed_at": application.reviewed_at.isoformat() if application.reviewed_at else None,
             } if application else None,

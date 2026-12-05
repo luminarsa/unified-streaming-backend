@@ -28,6 +28,14 @@ def test_creator_commission_cycles(cycle, expected_rate, expected_commission):
     )
 
 
+def test_first_cycle_commission_uses_discounted_usd_capture():
+    # $10.00 plan with a 10% first-invoice discount captures $9.00.
+    assert calculate_creator_commission(Decimal("9.00"), 1) == (
+        Decimal("0.20"),
+        Decimal("1.80"),
+    )
+
+
 def test_creator_commission_stops_after_third_cycle():
     assert calculate_creator_commission(Decimal("100.00"), 4) is None
 

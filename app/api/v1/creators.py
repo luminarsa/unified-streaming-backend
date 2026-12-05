@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import get_current_account_id
 from app.db.session import get_db
-from app.services.creator_program import apply_for_creator, creator_dashboard
+from app.services.creator_program import apply_for_creator, creator_dashboard, save_creator_payout_details
 
 router = APIRouter(prefix="/creators", tags=["Creator Programme"])
 
@@ -49,3 +49,37 @@ def get_creator_dashboard(
     db: Session = Depends(get_db),
 ):
     return {"success": True, "data": creator_dashboard(db, account_id)}
+
+
+class CreatorPayoutDetailsRequest(BaseModel):
+    payout_method: str = Field(..., pattern="^(payshap|capitec|eft)$")
+    account_holder_name: str = Field(..., min_length=2, max_length=160)
+    bank_name: str | None = Field(default=None, max_length=100)
+    account_number: str | None = Field(default=None, min_length=4, max_length=40)
+    branch_code: str | None = Field(default=None, max_length=20)
+    payshap_phone: str | None = Field(default=None, min_length=8, max_length=20)
+
+
+@router.put("/payout-details")
+def update_creator_payout_details(
+    payload: CreatorPayoutDetailsRequest,
+    account_id: str = Depends(get_current_account_id),
+    db: Session = Depends(get_db),
+):
+    try:
+        result = save_creator_payout_details(
+            db=db,
+            account_id=account_id,
+            payout_method=payload.payout_method,
+            account_holder_name=payload.account_holder_name,
+            bank_name=payload.bank_name,
+            account_number=payload.account_number,
+            branch_code=payload.branch_code,
+            payshap_phone=payload.payshap_phone,
+        )
+        return {"success": True, "data": result}
+    except HTTPException:
+        raise
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Unable to save creator payout details.")

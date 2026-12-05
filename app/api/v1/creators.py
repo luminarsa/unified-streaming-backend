@@ -9,9 +9,18 @@ from app.services.creator_program import apply_for_creator, creator_dashboard, s
 router = APIRouter(prefix="/creators", tags=["Creator Programme"])
 
 
+class CreatorMarketingChannelRequest(BaseModel):
+    platform: str = Field(..., pattern="^(tiktok|facebook|instagram|twitch|kick)$")
+    platform_username: str = Field(..., min_length=1, max_length=100)
+    followers: int = Field(..., ge=0)
+
+
 class CreatorApplicationRequest(BaseModel):
     display_name: str = Field(..., min_length=2, max_length=120)
     promotion_description: str | None = Field(default=None, max_length=4000)
+    marketing_channels: list[CreatorMarketingChannelRequest] = Field(
+        ..., min_length=1, max_length=5
+    )
 
 
 @router.post("/apply", status_code=201)
@@ -26,6 +35,9 @@ def submit_creator_application(
             account_id=account_id,
             display_name=payload.display_name,
             promotion_description=payload.promotion_description,
+            marketing_channels=[
+                channel.model_dump() for channel in payload.marketing_channels
+            ],
         )
         return {
             "success": True,

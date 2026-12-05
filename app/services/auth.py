@@ -35,6 +35,7 @@ from app.utils.auth import (
 
 from app.services.mailing_system.email_service import send_email
 from app.services.mailing_system.email_templates import registration_verification_email
+from app.services.creator_program import create_referral_attribution
 
 # -------------------------------------------------
 # EMAIL VERIFICATION SETTINGS
@@ -272,6 +273,13 @@ def register_account(
 
         db.add(account)
         db.flush()
+
+        # Validate and permanently bind any supplied creator referral code.
+        create_referral_attribution(
+            db=db,
+            referred_account=account,
+            referral_code=referral_code,
+        )
 
         # -----------------------------------------
         # 2. Create primary profile

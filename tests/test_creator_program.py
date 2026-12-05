@@ -398,7 +398,7 @@ def test_registration_referral_code_creates_permanent_creator_attribution():
     referral_code_id = uuid4()
 
     code_record = SimpleNamespace(id=referral_code_id, creator_id=creator_id)
-    creator = SimpleNamespace(id=creator_id)
+    creator = SimpleNamespace(id=creator_id, account_id=uuid4())
     creator_account = SimpleNamespace(
         email="creator@example.com",
         phone_number="+27821111111",

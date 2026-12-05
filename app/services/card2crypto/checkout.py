@@ -19,6 +19,7 @@ from app.models.commercial import (
 )
 
 from app.models.payment_transaction import PaymentTransaction
+from app.services.creator_program import get_first_invoice_discount
 
 from app.services.payment_security import (
     encrypt_payment_token,
@@ -214,13 +215,20 @@ async def create_card2crypto_checkout(
         # 4. Calculate original ZAR amount.
         # --------------------------------------------------
 
-        zar_amount = (
+        gross_zar_amount = (
             Decimal(str(plan.price_minor)) / Decimal("1000")
         )
 
-        zar_amount = zar_amount.quantize(
+        gross_zar_amount = gross_zar_amount.quantize(
             USD_CENT,
             rounding=ROUND_HALF_UP,
+        )
+
+        zar_amount, discount_zar, attribution = get_first_invoice_discount(
+            db=db,
+            account_id=account.id,
+            gross_amount=gross_zar_amount,
+            currency="ZAR",
         )
 
         if zar_amount <= 0:
@@ -270,12 +278,21 @@ async def create_card2crypto_checkout(
         # 7. Create pending payment transaction.
         # --------------------------------------------------
 
+        gross_usd_amount = (
+            usd_amount / Decimal("0.90")
+        ).quantize(USD_CENT, rounding=ROUND_HALF_UP) if discount_zar > 0 else usd_amount
+
+        discount_usd_amount = gross_usd_amount - usd_amount
+
         transaction = PaymentTransaction(
             account_id=account.id,
             subscription_id=subscription.id,
             transaction_type="initial",
             provider="card2crypto",
             amount=usd_amount,
+            gross_amount=gross_usd_amount,
+            discount_amount=discount_usd_amount,
+            referral_attribution_id=attribution.id if attribution else None,
             currency="USD",
             status="pending",
             idempotency_key=idempotency_key,

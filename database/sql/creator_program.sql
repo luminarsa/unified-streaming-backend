@@ -115,6 +115,7 @@ CREATE TABLE IF NOT EXISTS creator_payout_items (
     currency VARCHAR(3) NOT NULL,
     payout_method VARCHAR(30),
     payout_reference VARCHAR(200),
+    failure_reason TEXT,
     status VARCHAR(20) NOT NULL DEFAULT 'reserved'
         CHECK (status IN ('reserved','paid','failed','cancelled')),
     paid_at TIMESTAMPTZ,

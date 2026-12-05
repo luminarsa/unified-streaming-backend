@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models.payment_transaction import PaymentTransaction
 from app.models.commercial import Subscription, Plan
+from app.services.creator_program import accrue_creator_commission
 
 
 # ---------------------------------------------------------
@@ -471,6 +472,9 @@ def process_paid_invoice(
         subscription.current_period_end = period_end
 
         subscription.next_billing_at = period_end
+
+        # Accrue direct-referral commission only after PayPal invoice payment is verified.
+        accrue_creator_commission(db, transaction)
 
         # -------------------------------------------------
         # 12. COMMIT BOTH UPDATES TOGETHER

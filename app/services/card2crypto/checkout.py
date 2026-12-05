@@ -246,6 +246,11 @@ async def create_card2crypto_checkout(
             conversion["usd_amount"]
         )
 
+        gross_usd_amount = usd_amount
+        if discount_zar > 0:
+            gross_conversion = await convert_zar_to_usd(gross_zar_amount)
+            gross_usd_amount = _money(gross_conversion["usd_amount"])
+
         exchange_rate = conversion["exchange_rate"]
 
         minimum_usd = max(
@@ -277,10 +282,6 @@ async def create_card2crypto_checkout(
         # --------------------------------------------------
         # 7. Create pending payment transaction.
         # --------------------------------------------------
-
-        gross_usd_amount = (
-            usd_amount / Decimal("0.90")
-        ).quantize(USD_CENT, rounding=ROUND_HALF_UP) if discount_zar > 0 else usd_amount
 
         discount_usd_amount = gross_usd_amount - usd_amount
 

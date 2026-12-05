@@ -336,19 +336,12 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
     completed_count = db.query(func.count(PaymentTransaction.id)).filter(
         PaymentTransaction.account_id == transaction.account_id,
         PaymentTransaction.status == "completed",
+        PaymentTransaction.currency == "USD",
         PaymentTransaction.transaction_type.in_(("initial", "renewal")),
     ).scalar() or 0
 
     if completed_count < 1 or completed_count > 3:
         return None
-
-    commission_calculation = calculate_creator_commission(
-        transaction.amount,
-        completed_count,
-    )
-    if commission_calculation is None:
-        return None
-    rate, commission = commission_calculation
 
     from app.models.commercial import Card2CryptoPayment
     card_payment = db.query(Card2CryptoPayment).filter(
@@ -368,6 +361,14 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
         else transaction.amount
     )
     captured = Decimal(str(captured_value)).quantize(Decimal("0.01"))
+
+    commission_calculation = calculate_creator_commission(
+        captured,
+        completed_count,
+    )
+    if commission_calculation is None:
+        return None
+    rate, commission = commission_calculation
 
     entry = CreatorCommissionLedger(
         creator_id=creator.id,
@@ -672,7 +673,7 @@ def creator_dashboard(db: Session, account_id):
                 "captured_amount": str(entry.captured_amount),
                 "commission_amount": str(entry.commission_amount),
                 "currency": entry.currency,
-                "commission_amount_zar": str(entry.commission_amount_zar),
+                "commission_amount_zar": str(entry.commission_amount_zar) if entry.commission_amount_zar is not None else None,
                 "status": entry.status,
                 "created_at": entry.created_at.isoformat(),
             }

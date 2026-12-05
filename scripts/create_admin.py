@@ -8,8 +8,8 @@ Do not expose this script as an API endpoint.
 """
 
 import getpass
-import os
 import re
+import secrets
 import sys
 from pathlib import Path
 
@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.core.config import settings
 from app.db.session import SessionLocal
 from app.models.administration import AdminAccount
-from app.utils.auth import hash_password
+from app.utils.auth import hash_password, JWT_SECRET_KEY
 
 
 def main() -> None:
@@ -29,6 +29,9 @@ def main() -> None:
         raise SystemExit(
             "ADMIN_JWT_SECRET must be configured (at least 32 characters) before bootstrap."
         )
+
+    if JWT_SECRET_KEY and secrets.compare_digest(settings.admin_jwt_secret, JWT_SECRET_KEY):
+        raise SystemExit("ADMIN_JWT_SECRET must be different from JWT_SECRET_KEY.")
 
     email = input("First Super Admin email: ").strip().lower()
     if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
@@ -40,8 +43,8 @@ def main() -> None:
 
     password = getpass.getpass("New administrator password (minimum 14 characters): ")
     confirmation = getpass.getpass("Confirm password: ")
-    if len(password) < 14:
-        raise SystemExit("Password must be at least 14 characters.")
+    if len(password) < 14 or len(password) > 256:
+        raise SystemExit("Password must be between 14 and 256 characters.")
     if password != confirmation:
         raise SystemExit("Passwords do not match.")
 

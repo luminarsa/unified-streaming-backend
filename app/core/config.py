@@ -21,9 +21,6 @@ class Settings(BaseSettings):
 
     # PayPal
     paypal_environment: str = "sandbox"
-    paypal_client_id: str = "BAAkOCt7bqHguWccAM0613fyP58PaxVMf9pp_nNS-Mlsc2B0gRGDtaal1WR9AVZOogv-1B3fPR4sKtCzM8"
-    paypal_client_secret: str = "EMVwxlAPZzShVbIQeoGomMW0XDzIwGKqez7xXN29XM5HgueSN29jfQvXIihVxqL7u2rP66a-AToA0NeT"
-    paypal_webhook_id: str = ""
     paypal_api_timeout_seconds: float = 30.0
 
     # PayPal Invoicer Details

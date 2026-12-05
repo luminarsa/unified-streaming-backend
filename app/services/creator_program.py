@@ -252,6 +252,10 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
     if transaction.status != "completed" or not transaction.subscription_id:
         return None
 
+    # Lumina's session factory disables autoflush; persist the verified completion
+    # state inside the current transaction before counting successful cycles.
+    db.flush()
+
     attribution = db.query(ReferralAttribution).filter(
         ReferralAttribution.referred_account_id == transaction.account_id
     ).with_for_update().first()
@@ -644,6 +648,7 @@ def mark_creator_payout_paid(db: Session, payout_item_id, payout_method: str, pa
         batch.status = "completed"
         batch.completed_at = datetime.now(timezone.utc)
 
+    db.flush()
     db.commit()
     return item
 

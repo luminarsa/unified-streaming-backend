@@ -107,7 +107,11 @@ from fastapi.testclient import TestClient
 from app.api.v1 import creators as creators_api
 from app.api.v1.dependencies import get_current_account_id
 from app.db.session import get_db
-from app.services.creator_program import accrue_creator_commission
+from app.services.creator_program import (
+    accrue_creator_commission,
+    create_referral_attribution,
+    get_first_invoice_discount,
+)
 
 
 def _creator_api_client():
@@ -211,6 +215,7 @@ def test_creator_payout_details_endpoint_returns_frontend_contract(monkeypatch):
 def _mock_query(first=None, scalar=None):
     query = MagicMock()
     query.filter.return_value = query
+    query.join.return_value = query
     query.with_for_update.return_value = query
     query.order_by.return_value = query
     query.first.return_value = first
@@ -384,3 +389,88 @@ def test_creator_dashboard_returns_application_details_before_approval():
     assert result["application"]["display_name"] == "Lumina Reviewer"
     assert result["application"]["submitted_at"] == application.created_at.isoformat()
     assert result["application"]["reviewed_at"] is None
+
+
+
+def test_registration_referral_code_creates_permanent_creator_attribution():
+    account_id = uuid4()
+    creator_id = uuid4()
+    referral_code_id = uuid4()
+
+    code_record = SimpleNamespace(id=referral_code_id, creator_id=creator_id)
+    creator = SimpleNamespace(id=creator_id)
+    creator_account = SimpleNamespace(
+        email="creator@example.com",
+        phone_number="+27821111111",
+    )
+    referred_account = SimpleNamespace(
+        id=account_id,
+        email="customer@example.com",
+        phone_number="+27822222222",
+    )
+
+    db = MagicMock()
+    db.query.side_effect = [
+        _mock_query(first=code_record),
+        _mock_query(first=creator),
+        _mock_query(first=creator_account),
+        _mock_query(first=None),
+    ]
+
+    attribution = create_referral_attribution(
+        db=db,
+        referred_account=referred_account,
+        referral_code="LUMINA10",
+    )
+
+    assert attribution.referred_account_id == account_id
+    assert attribution.creator_id == creator_id
+    assert attribution.referral_code_id == referral_code_id
+    db.add.assert_called_once_with(attribution)
+    db.flush.assert_called_once()
+
+
+def test_referral_discount_is_ten_percent_of_first_usd_invoice():
+    account_id = uuid4()
+    attribution = SimpleNamespace(id=uuid4())
+
+    db = MagicMock()
+    db.query.side_effect = [
+        _mock_query(first=attribution),
+        _mock_query(first=SimpleNamespace(id=account_id)),
+        _mock_query(first=None),
+    ]
+
+    amount, discount, returned_attribution = get_first_invoice_discount(
+        db=db,
+        account_id=account_id,
+        gross_amount=Decimal("13.27"),
+        currency="USD",
+    )
+
+    assert discount == Decimal("1.33")
+    assert amount == Decimal("11.94")
+    assert returned_attribution is attribution
+
+
+def test_referral_discount_is_not_repeated_after_first_discounted_invoice():
+    account_id = uuid4()
+    attribution = SimpleNamespace(id=uuid4())
+
+    db = MagicMock()
+    db.query.side_effect = [
+        _mock_query(first=attribution),
+        _mock_query(first=SimpleNamespace(id=account_id)),
+        _mock_query(first=SimpleNamespace(id=uuid4())),
+    ]
+
+    amount, discount, returned_attribution = get_first_invoice_discount(
+        db=db,
+        account_id=account_id,
+        gross_amount=Decimal("13.27"),
+        currency="USD",
+    )
+
+    assert amount == Decimal("13.27")
+    assert discount == Decimal("0.00")
+    assert returned_attribution is attribution

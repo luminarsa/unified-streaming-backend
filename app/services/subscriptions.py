@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.models.commercial import Plan, PlanEntitlement
 from app.models.platform_config import StreamingPlatform
 from app.schemas.plans import PlanCreateRequest
+from app.services.pricing import minor_units_to_major
 
 
 from app.models.commercial import (
@@ -77,7 +78,7 @@ def _plan_data(db: Session, plan: Plan) -> dict:
         "category": plan.category,
         "code": plan.code,
         "name": plan.name,
-        "price_minor": (plan.price_minor / 100),
+        "price_minor": minor_units_to_major(plan.price_minor),
         "currency": plan.currency,
         "paypal_price": plan.paypal_price,
         "paypal_curreny": plan.paypal_currency,

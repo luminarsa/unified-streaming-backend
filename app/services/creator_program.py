@@ -239,7 +239,7 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
     plan = db.query(Plan).filter(Plan.id == subscription.plan_id).first() if subscription else None
 
     if card_payment:
-        fx_rate = Decimal(str(card_payment.exchange_rate))
+        fx_rate = (Decimal(str(card_payment.zar_amount)) / Decimal(str(card_payment.usd_amount))).quantize(Decimal("0.00000001"))
     elif (transaction.currency or "").upper() == "ZAR":
         fx_rate = Decimal("1")
     elif plan and plan.paypal_price and plan.price_minor:
@@ -541,3 +541,40 @@ def export_creator_payout_batch_csv(db: Session, batch_id) -> str:
         db.commit()
 
     return output.getvalue()
+
+
+def reverse_creator_commission(db: Session, payment_transaction_id, reason: str):
+    """Reverse an accrued commission without deleting its financial history."""
+    original = db.query(CreatorCommissionLedger).filter(
+        CreatorCommissionLedger.payment_transaction_id == payment_transaction_id
+    ).with_for_update().first()
+    if not original:
+        return None
+    if original.status == "reversed":
+        return original
+
+    original.status = "reversed"
+    reversal = CreatorCommissionLedger(
+        creator_id=original.creator_id,
+        referred_account_id=original.referred_account_id,
+        referral_attribution_id=original.referral_attribution_id,
+        payment_transaction_id=None,
+        cycle_number=original.cycle_number,
+        commission_rate=original.commission_rate,
+        captured_amount=original.captured_amount,
+        commission_amount=original.commission_amount,
+        currency=original.currency,
+        fx_rate_to_zar=original.fx_rate_to_zar,
+        commission_amount_zar=original.commission_amount_zar,
+        status="reversed",
+        reversal_of_id=original.id,
+        description=("Reversal: " + (reason or "payment refunded/charged back"))[:250],
+    )
+    db.add(reversal)
+    db.add(CreatorAuditLog(
+        creator_id=original.creator_id,
+        account_id=original.referred_account_id,
+        action="creator_commission_reversed",
+        details={"original_entry_id": str(original.id), "payment_transaction_id": str(payment_transaction_id), "reason": reason},
+    ))
+    return reversal

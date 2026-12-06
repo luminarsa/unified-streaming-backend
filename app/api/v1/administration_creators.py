@@ -29,15 +29,23 @@ router = APIRouter(
 )
 
 
-@router.get("", response_model=AdminAffiliateListResponse)
+@router.get("", response_model=AdminAffiliateListResponse | AdminCreatorApplicationListResponse)
 def admin_list_affiliates(
-    status: Literal["approved", "suspended", "terminated"] | None = Query(default=None),
+    status: Literal["pending", "approved", "suspended", "terminated"] | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     _auth_context: dict = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
-    result = list_affiliates(db=db, status=status, limit=limit, offset=offset)
+    # Pending applicants live in creator_applications, not creator_profiles.
+    # Return one record type per request; never merge applicants with affiliates.
+    if status == "pending":
+        result = list_creator_applications(
+            db=db, status="pending", limit=limit, offset=offset
+        )
+    else:
+        result = list_affiliates(db=db, status=status, limit=limit, offset=offset)
+
     return {
         "success": True,
         "total": result["total"],

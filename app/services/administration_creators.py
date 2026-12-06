@@ -1,0 +1,173 @@
+from uuid import UUID
+
+from fastapi import HTTPException
+from sqlalchemy.orm import Session
+
+from app.models.administration import AdminAuditLog
+from app.models.identity import Account
+from app.models.creator_program import (
+    CreatorApplication,
+    CreatorApplicationMarketingChannel,
+)
+from app.services.creator_program import (
+    approve_creator_application,
+    reject_creator_application,
+    normalize_code,
+)
+
+
+def _application_data(application: CreatorApplication, account: Account, channels: list) -> dict:
+    return {
+        "id": application.id,
+        "account_id": account.id,
+        "account_email": account.email,
+        "account_phone_number": account.phone_number,
+        "display_name": application.display_name,
+        "promotion_description": application.promotion_description,
+        "status": application.status,
+        "created_at": application.created_at,
+        "reviewed_at": application.reviewed_at,
+        "review_notes": application.review_notes,
+        "marketing_channels": [
+            {
+                "platform": channel.platform,
+                "platform_username": channel.platform_username,
+                "followers": channel.followers,
+            }
+            for channel in channels
+        ],
+    }
+
+
+def list_creator_applications(
+    db: Session,
+    status: str = "pending",
+    limit: int = 50,
+    offset: int = 0,
+) -> dict:
+    query = (
+        db.query(CreatorApplication, Account)
+        .join(Account, Account.id == CreatorApplication.account_id)
+        .filter(CreatorApplication.status == status)
+    )
+    total = query.count()
+    rows = (
+        query.order_by(CreatorApplication.created_at.asc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+    application_ids = [application.id for application, _ in rows]
+    channels = []
+    if application_ids:
+        channels = (
+            db.query(CreatorApplicationMarketingChannel)
+            .filter(CreatorApplicationMarketingChannel.application_id.in_(application_ids))
+            .order_by(CreatorApplicationMarketingChannel.platform.asc())
+            .all()
+        )
+
+    channels_by_application = {}
+    for channel in channels:
+        channels_by_application.setdefault(channel.application_id, []).append(channel)
+
+    return {
+        "total": total,
+        "items": [
+            _application_data(
+                application,
+                account,
+                channels_by_application.get(application.id, []),
+            )
+            for application, account in rows
+        ],
+    }
+
+
+def get_creator_application(db: Session, application_id: UUID) -> dict:
+    row = (
+        db.query(CreatorApplication, Account)
+        .join(Account, Account.id == CreatorApplication.account_id)
+        .filter(CreatorApplication.id == application_id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Creator application was not found.")
+
+    application, account = row
+    channels = (
+        db.query(CreatorApplicationMarketingChannel)
+        .filter(CreatorApplicationMarketingChannel.application_id == application.id)
+        .order_by(CreatorApplicationMarketingChannel.platform.asc())
+        .all()
+    )
+    return _application_data(application, account, channels)
+
+
+def approve_admin_creator_application(
+    db: Session,
+    application_id: UUID,
+    referral_code: str,
+    admin_account_id: UUID,
+) -> dict:
+    normalized_code = normalize_code(referral_code)
+    try:
+        # The creator service's reviewer_account_id references customer accounts,
+        # not admin_accounts. Keep that field NULL and record the real admin actor
+        # in the separate administrator audit log below.
+        creator = approve_creator_application(
+            db=db,
+            application_id=application_id,
+            referral_code=referral_code,
+            reviewer_account_id=None,
+        )
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc))
+
+    db.add(AdminAuditLog(
+        admin_account_id=admin_account_id,
+        action="admin.creator_application.approved",
+        details={
+            "application_id": str(application_id),
+            "creator_profile_id": str(creator.id),
+            "creator_account_id": str(creator.account_id),
+            "referral_code": normalized_code,
+        },
+    ))
+    db.commit()
+
+    return {
+        "application_id": application_id,
+        "creator_profile_id": creator.id,
+        "referral_code": normalized_code,
+    }
+
+
+def reject_admin_creator_application(
+    db: Session,
+    application_id: UUID,
+    review_notes: str,
+    admin_account_id: UUID,
+) -> None:
+    try:
+        # As above, this legacy reviewer column is a customer-account FK.
+        reject_creator_application(
+            db=db,
+            application_id=application_id,
+            reviewer_account_id=None,
+            review_notes=review_notes,
+        )
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail=str(exc))
+
+    db.add(AdminAuditLog(
+        admin_account_id=admin_account_id,
+        action="admin.creator_application.rejected",
+        details={
+            "application_id": str(application_id),
+            "review_notes": review_notes.strip(),
+        },
+    ))
+    db.commit()

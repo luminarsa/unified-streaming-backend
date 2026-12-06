@@ -38,6 +38,16 @@ def test_admin_list_affiliates(monkeypatch):
                 "deactivated_at": None,
             }
         ],
+        "payout": {
+            "details_configured": True,
+            "method": "payshap",
+            "payout_method": "payshap",
+            "account_holder_name": "Affiliate Media",
+            "bank_name": None,
+            "account_number": None,
+            "branch_code": None,
+            "payshap_phone": "+27821234567",
+        },
     }
     captured = {}
 
@@ -52,6 +62,8 @@ def test_admin_list_affiliates(monkeypatch):
     assert response.json()["total"] == 1
     assert response.json()["items"][0]["account_email"] == "affiliate@example.com"
     assert response.json()["items"][0]["referral_codes"][0]["code"] == "AFFILIATE10"
+    assert response.json()["items"][0]["payout"]["payout_method"] == "payshap"
+    assert response.json()["items"][0]["payout"]["payshap_phone"] == "+27821234567"
     assert captured["status"] is None
 
 

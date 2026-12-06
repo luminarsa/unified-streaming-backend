@@ -637,3 +637,44 @@ def test_creator_dashboard_returns_pending_application_instead_of_register():
     assert result["creator_status"] == "pending"
     assert result["application"]["id"] == str(application.id)
     assert result["application"]["marketing_channels"][0]["platform"] == "facebook"
+
+
+def test_creator_payout_details_data_decrypts_and_returns_full_account_information(monkeypatch):
+    from app.services.creator_program import creator_payout_details_data
+
+    monkeypatch.setattr(
+        "app.services.payment_security.decrypt_payment_token",
+        lambda value: {"encrypted-account": "1234567890", "encrypted-phone": "+27821234567"}[value],
+    )
+    profile = SimpleNamespace(
+        payout_method="payshap",
+        account_holder_name="Affiliate Media",
+        bank_name="Capitec",
+        account_number_encrypted="encrypted-account",
+        branch_code="470010",
+        payshap_phone_encrypted="encrypted-phone",
+    )
+
+    result = creator_payout_details_data(profile)
+
+    assert result == {
+        "details_configured": True,
+        "method": "payshap",
+        "payout_method": "payshap",
+        "account_holder_name": "Affiliate Media",
+        "bank_name": "Capitec",
+        "account_number": "1234567890",
+        "branch_code": "470010",
+        "payshap_phone": "+27821234567",
+    }
+
+
+def test_creator_payout_details_data_returns_empty_fields_when_not_configured():
+    from app.services.creator_program import creator_payout_details_data
+
+    result = creator_payout_details_data(None)
+
+    assert result["details_configured"] is False
+    assert result["payout_method"] is None
+    assert result["account_number"] is None
+    assert result["payshap_phone"] is None

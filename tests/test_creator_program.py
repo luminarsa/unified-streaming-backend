@@ -594,3 +594,46 @@ def test_projected_creator_commissions_only_include_future_cycles():
     # Two paid cycles: future cycle 3 (10%) = $8.
     # Three paid cycles: no remaining commission cycles.
     assert projected == Decimal("33.00")
+
+
+def test_creator_dashboard_returns_register_for_account_without_affiliate_or_pending_application():
+    from app.services.creator_program import creator_dashboard
+
+    db = MagicMock()
+    db.query.side_effect = [
+        _mock_query(first=None),
+        _mock_query(first=None),
+    ]
+
+    assert creator_dashboard(db, uuid4()) == "Register"
+
+
+def test_creator_dashboard_returns_pending_application_instead_of_register():
+    from app.services.creator_program import creator_dashboard
+
+    application = SimpleNamespace(
+        id=uuid4(),
+        status="pending",
+        display_name="Pending Affiliate",
+        promotion_description="Social media promotion",
+        created_at=datetime(2026, 12, 6, tzinfo=timezone.utc),
+        reviewed_at=None,
+    )
+    channel = SimpleNamespace(
+        platform="facebook",
+        platform_username="affiliate_page",
+        followers=14500,
+    )
+    db = MagicMock()
+    db.query.side_effect = [
+        _mock_query(first=None),
+        _mock_query(first=application),
+        _mock_query(all=[channel]),
+    ]
+
+    result = creator_dashboard(db, uuid4())
+
+    assert result != "Register"
+    assert result["creator_status"] == "pending"
+    assert result["application"]["id"] == str(application.id)
+    assert result["application"]["marketing_channels"][0]["platform"] == "facebook"

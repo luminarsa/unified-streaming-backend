@@ -1,10 +1,10 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models.identity import Account, Profile
-from app.models.commercial import Plan, Subscription
+from app.models.identity import Account, Profile, AuthSession, RegisteredDevice
+from app.models.commercial import Plan, PlanEntitlement, Subscription
 from app.models.payment_transaction import PaymentTransaction
 from app.models.creator_program import (
     CreatorApplication,
@@ -14,7 +14,24 @@ from app.models.creator_program import (
     CreatorCommissionLedger,
     CreatorPayoutBatch,
 )
-from app.models.administration import AdminAuditLog
+from app.models.administration import AdminAccount, AdminSession, AdminAuditLog
+from app.models.platform_config import (
+    StreamingPlatform,
+    PlatformProfile,
+    PlatformProvider,
+    PlatformCompany,
+    PlatformNetwork,
+    PlatformOriginalSource,
+    SliderDefinition,
+    PlatformNavigationItem,
+    PlatformLiveChannel,
+)
+from app.models.telemetry import (
+    ViewingSession,
+    ViewingEvent,
+    WatchList,
+    WatchProgress,
+)
 
 
 def _count(db: Session, model, *filters) -> int:
@@ -24,10 +41,19 @@ def _count(db: Session, model, *filters) -> int:
     return int(query.scalar() or 0)
 
 
+def _distinct_count(db: Session, column, *filters) -> int:
+    query = db.query(func.count(func.distinct(column)))
+    if filters:
+        query = query.filter(*filters)
+    return int(query.scalar() or 0)
+
+
 def get_admin_dashboard_home(db: Session, limit: int = 10) -> dict:
-    """Return the operational overview and latest records for the admin home screen."""
+    """Return a platform-wide snapshot plus a small set of recent records."""
     now = datetime.now(timezone.utc)
+    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    thirty_days_ago = now - timedelta(days=30)
 
     completed_revenue_usd = (
         db.query(func.coalesce(func.sum(PaymentTransaction.amount), 0))
@@ -38,12 +64,22 @@ def get_admin_dashboard_home(db: Session, limit: int = 10) -> dict:
         )
         .scalar()
     )
-
+    lifetime_revenue_usd = (
+        db.query(func.coalesce(func.sum(PaymentTransaction.amount), 0))
+        .filter(
+            PaymentTransaction.status == "completed",
+            PaymentTransaction.currency == "USD",
+        )
+        .scalar()
+    )
     available_commission_zar = (
         db.query(func.coalesce(func.sum(CreatorCommissionLedger.commission_amount_zar), 0))
         .filter(CreatorCommissionLedger.status == "available")
         .scalar()
     )
+
+    active_platforms = StreamingPlatform.is_active.is_(True)
+    enabled_original_sources = PlatformOriginalSource.include_in_discovery.is_(True)
 
     overview = {
         "accounts": {
@@ -51,15 +87,70 @@ def get_admin_dashboard_home(db: Session, limit: int = 10) -> dict:
             "active": _count(db, Account, Account.status == "active"),
             "email_verified": _count(db, Account, Account.email_verified.is_(True)),
             "profiles": _count(db, Profile),
+            "registered_devices": _count(db, RegisteredDevice),
+            "recently_active_devices": _count(
+                db, RegisteredDevice, RegisteredDevice.last_seen_at >= thirty_days_ago
+            ),
+            "active_customer_sessions": _count(
+                db,
+                AuthSession,
+                AuthSession.revoked_at.is_(None),
+                AuthSession.expires_at > now,
+            ),
+        },
+        "platforms": {
+            "total": _count(db, StreamingPlatform),
+            "active": _count(db, StreamingPlatform, active_platforms),
+            "inactive": _count(db, StreamingPlatform, StreamingPlatform.is_active.is_(False)),
+            "enabled_platform_profiles": _count(
+                db, PlatformProfile, PlatformProfile.enabled.is_(True)
+            ),
+            "disabled_platform_profiles": _count(
+                db, PlatformProfile, PlatformProfile.enabled.is_(False)
+            ),
+            "sliders_total": _count(db, SliderDefinition),
+            "sliders_enabled": _count(
+                db, SliderDefinition, SliderDefinition.enabled.is_(True)
+            ),
+            "sliders_disabled": _count(
+                db, SliderDefinition, SliderDefinition.enabled.is_(False)
+            ),
+            "provider_mappings": _count(db, PlatformProvider),
+            "production_company_mappings": _count(db, PlatformCompany),
+            "tv_network_mappings": _count(db, PlatformNetwork),
+            "original_sources": _count(db, PlatformOriginalSource),
+            "enabled_original_sources": _count(
+                db, PlatformOriginalSource, enabled_original_sources
+            ),
+            "navigation_items": _count(db, PlatformNavigationItem),
+            "live_channels": _count(db, PlatformLiveChannel),
+            "active_live_channels": _count(
+                db, PlatformLiveChannel, PlatformLiveChannel.is_active.is_(True)
+            ),
+        },
+        "commercial": {
+            "plans_total": _count(db, Plan),
+            "plans_active": _count(db, Plan, Plan.is_active.is_(True)),
+            "plans_inactive": _count(db, Plan, Plan.is_active.is_(False)),
+            "platform_entitlements": _count(db, PlanEntitlement),
         },
         "subscriptions": {
             "total": _count(db, Subscription),
             "active": _count(db, Subscription, Subscription.status == "active"),
             "pending": _count(db, Subscription, Subscription.status == "pending"),
             "cancelled": _count(db, Subscription, Subscription.status == "cancelled"),
+            "other_status": _count(
+                db, Subscription, Subscription.status.notin_(("active", "pending", "cancelled"))
+            ),
+            "active_subscriber_accounts": _distinct_count(
+                db, Subscription.account_id, Subscription.status == "active"
+            ),
         },
         "payments": {
-            "pending": _count(db, PaymentTransaction, PaymentTransaction.status.in_(("pending", "processing"))),
+            "total_transactions": _count(db, PaymentTransaction),
+            "pending": _count(db, PaymentTransaction, PaymentTransaction.status == "pending"),
+            "processing": _count(db, PaymentTransaction, PaymentTransaction.status == "processing"),
+            "failed": _count(db, PaymentTransaction, PaymentTransaction.status == "failed"),
             "completed_this_month": _count(
                 db,
                 PaymentTransaction,
@@ -67,10 +158,39 @@ def get_admin_dashboard_home(db: Session, limit: int = 10) -> dict:
                 PaymentTransaction.completed_at >= month_start,
             ),
             "revenue_usd_this_month": str(completed_revenue_usd or 0),
+            "lifetime_revenue_usd": str(lifetime_revenue_usd or 0),
+        },
+        "usage": {
+            "active_viewing_sessions": _count(
+                db, ViewingSession, ViewingSession.status == "active"
+            ),
+            "viewing_sessions_today": _count(
+                db, ViewingSession, ViewingSession.started_at >= today_start
+            ),
+            "viewing_events_today": _count(
+                db, ViewingEvent, ViewingEvent.received_at >= today_start
+            ),
+            "watchlist_items": _count(db, WatchList),
+            "watch_progress_records": _count(db, WatchProgress),
+        },
+        "administration": {
+            "admin_accounts_total": _count(db, AdminAccount),
+            "admin_accounts_active": _count(
+                db, AdminAccount, AdminAccount.status == "active"
+            ),
+            "active_admin_sessions": _count(
+                db,
+                AdminSession,
+                AdminSession.revoked_at.is_(None),
+                AdminSession.expires_at > now,
+            ),
         },
         "creators": {
-            "pending_applications": _count(
+            "applications_pending": _count(
                 db, CreatorApplication, CreatorApplication.status == "pending"
+            ),
+            "applications_approved": _count(
+                db, CreatorApplication, CreatorApplication.status == "approved"
             ),
             "approved": _count(db, CreatorProfile, CreatorProfile.status == "approved"),
             "suspended": _count(db, CreatorProfile, CreatorProfile.status == "suspended"),

@@ -689,16 +689,22 @@ def _project_future_creator_commissions(payment_amounts_by_account: dict) -> Dec
 def creator_dashboard(db: Session, account_id):
     creator = db.query(CreatorProfile).filter(CreatorProfile.account_id == account_id).first()
     if not creator:
+        # Only a currently pending application should take the applicant path.
+        # Accounts with no pending application are directed to the registration form.
         application = db.query(CreatorApplication).filter(
-            CreatorApplication.account_id == account_id
+            CreatorApplication.account_id == account_id,
+            CreatorApplication.status == "pending",
         ).order_by(CreatorApplication.created_at.desc()).first()
+
+        if not application:
+            return "Register"
 
         marketing_channels = db.query(CreatorApplicationMarketingChannel).filter(
             CreatorApplicationMarketingChannel.application_id == application.id
-        ).order_by(CreatorApplicationMarketingChannel.platform.asc()).all() if application else []
+        ).order_by(CreatorApplicationMarketingChannel.platform.asc()).all()
 
         return {
-            "creator_status": application.status if application else "not_applied",
+            "creator_status": "pending",
             "application": {
                 "id": str(application.id),
                 "status": application.status,
@@ -714,7 +720,7 @@ def creator_dashboard(db: Session, account_id):
                 ],
                 "submitted_at": application.created_at.isoformat() if application.created_at else None,
                 "reviewed_at": application.reviewed_at.isoformat() if application.reviewed_at else None,
-            } if application else None,
+            },
             "dashboard": _empty_creator_dashboard(),
         }
 

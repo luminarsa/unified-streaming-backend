@@ -142,3 +142,40 @@ def test_admin_rejects_invalid_referral_code_payload():
         json={"referral_code": "bad"},
     )
     assert response.status_code == 422
+
+
+def test_admin_list_affiliates_pending_returns_applications_without_mixing_profiles(monkeypatch):
+    client, _ = _client()
+    application = {
+        "id": uuid4(),
+        "account_id": uuid4(),
+        "account_email": "pending@example.com",
+        "account_phone_number": None,
+        "display_name": "Pending applicant",
+        "promotion_description": "Social promotion",
+        "status": "pending",
+        "created_at": datetime.now(timezone.utc),
+        "reviewed_at": None,
+        "review_notes": None,
+        "marketing_channels": [],
+    }
+    captured = {}
+
+    def fake_applications(**kwargs):
+        captured.update(kwargs)
+        return {"total": 1, "items": [application]}
+
+    def unexpected_affiliates(**kwargs):
+        raise AssertionError("Pending requests must not query approved affiliate profiles.")
+
+    monkeypatch.setattr(admin_creators_api, "list_creator_applications", fake_applications)
+    monkeypatch.setattr(admin_creators_api, "list_affiliates", unexpected_affiliates)
+
+    response = client.get("/api/v1/admin/affiliates?status=pending&limit=100&offset=0")
+
+    assert response.status_code == 200
+    assert response.json()["total"] == 1
+    assert response.json()["items"][0]["status"] == "pending"
+    assert response.json()["items"][0]["display_name"] == "Pending applicant"
+    assert captured["status"] == "pending"
+    assert captured["offset"] == 0

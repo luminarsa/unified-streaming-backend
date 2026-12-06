@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 
 
 CreatorApplicationStatus = Literal["pending", "approved", "rejected", "withdrawn"]
+CreatorProfileStatus = Literal["approved", "suspended", "terminated"]
 
 
 class AdminCreatorMarketingChannel(BaseModel):
@@ -34,6 +35,33 @@ class AdminCreatorApplicationListResponse(BaseModel):
     limit: int
     offset: int
     items: list[AdminCreatorApplicationItem]
+
+
+class AdminCreatorReferralCode(BaseModel):
+    id: UUID
+    code: str
+    is_active: bool
+    created_at: datetime
+    deactivated_at: datetime | None = None
+
+
+class AdminAffiliateItem(BaseModel):
+    id: UUID
+    account_id: UUID
+    account_email: str
+    account_phone_number: str | None = None
+    status: CreatorProfileStatus
+    approved_at: datetime
+    created_at: datetime
+    referral_codes: list[AdminCreatorReferralCode]
+
+
+class AdminAffiliateListResponse(BaseModel):
+    success: bool = True
+    total: int
+    limit: int
+    offset: int
+    items: list[AdminAffiliateItem]
 
 
 class AdminApproveCreatorApplicationRequest(BaseModel):

@@ -8,6 +8,8 @@ from app.models.identity import Account
 from app.models.creator_program import (
     CreatorApplication,
     CreatorApplicationMarketingChannel,
+    CreatorProfile,
+    CreatorReferralCode,
 )
 from app.services.creator_program import (
     approve_creator_application,
@@ -52,7 +54,7 @@ def list_creator_applications(
     )
     total = query.count()
     rows = (
-        query.order_by(CreatorApplication.created_at.asc())
+        query.order_by(CreatorApplication.created_at.desc())
         .offset(offset)
         .limit(limit)
         .all()
@@ -102,6 +104,61 @@ def get_creator_application(db: Session, application_id: UUID) -> dict:
         .all()
     )
     return _application_data(application, account, channels)
+
+
+def list_affiliates(
+    db: Session,
+    status: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> dict:
+    query = (
+        db.query(CreatorProfile, Account, CreatorReferralCode)
+        .join(Account, Account.id == CreatorProfile.account_id)
+        .outerjoin(CreatorReferralCode, CreatorReferralCode.creator_id == CreatorProfile.id)
+    )
+    if status:
+        query = query.filter(CreatorProfile.status == status)
+
+    total = (
+        db.query(CreatorProfile.id)
+        .filter(CreatorProfile.status == status if status else True)
+        .count()
+    )
+    rows = (
+        query.order_by(CreatorProfile.approved_at.desc(), CreatorReferralCode.created_at.asc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+
+    affiliates_by_id = {}
+    for creator, account, referral_code in rows:
+        item = affiliates_by_id.setdefault(
+            creator.id,
+            {
+                "id": creator.id,
+                "account_id": account.id,
+                "account_email": account.email,
+                "account_phone_number": account.phone_number,
+                "status": creator.status,
+                "approved_at": creator.approved_at,
+                "created_at": creator.created_at,
+                "referral_codes": [],
+            },
+        )
+        if referral_code:
+            item["referral_codes"].append(
+                {
+                    "id": referral_code.id,
+                    "code": referral_code.code,
+                    "is_active": referral_code.is_active,
+                    "created_at": referral_code.created_at,
+                    "deactivated_at": referral_code.deactivated_at,
+                }
+            )
+
+    return {"total": total, "items": list(affiliates_by_id.values())}
 
 
 def approve_admin_creator_application(

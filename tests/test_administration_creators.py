@@ -19,6 +19,42 @@ def _client():
     return TestClient(app), admin
 
 
+def test_admin_list_affiliates(monkeypatch):
+    client, _ = _client()
+    affiliate = {
+        "id": uuid4(),
+        "account_id": uuid4(),
+        "account_email": "affiliate@example.com",
+        "account_phone_number": "+27820000000",
+        "status": "approved",
+        "approved_at": datetime.now(timezone.utc),
+        "created_at": datetime.now(timezone.utc),
+        "referral_codes": [
+            {
+                "id": uuid4(),
+                "code": "AFFILIATE10",
+                "is_active": True,
+                "created_at": datetime.now(timezone.utc),
+                "deactivated_at": None,
+            }
+        ],
+    }
+    captured = {}
+
+    def fake_list(**kwargs):
+        captured.update(kwargs)
+        return {"total": 1, "items": [affiliate]}
+
+    monkeypatch.setattr(admin_creators_api, "list_affiliates", fake_list)
+    response = client.get("/api/v1/admin/affiliates")
+
+    assert response.status_code == 200
+    assert response.json()["total"] == 1
+    assert response.json()["items"][0]["account_email"] == "affiliate@example.com"
+    assert response.json()["items"][0]["referral_codes"][0]["code"] == "AFFILIATE10"
+    assert captured["status"] is None
+
+
 def test_admin_list_creator_applications(monkeypatch):
     client, _ = _client()
     application = {
@@ -43,7 +79,7 @@ def test_admin_list_creator_applications(monkeypatch):
         return {"total": 1, "items": [application]}
 
     monkeypatch.setattr(admin_creators_api, "list_creator_applications", fake_list)
-    response = client.get("/api/v1/admin/creators/applications")
+    response = client.get("/api/v1/admin/affiliates/applications")
 
     assert response.status_code == 200
     assert response.json()["total"] == 1
@@ -68,7 +104,7 @@ def test_admin_approval_endpoint_records_admin_and_returns_creator(monkeypatch):
 
     monkeypatch.setattr(admin_creators_api, "approve_admin_creator_application", fake_approve)
     response = client.post(
-        f"/api/v1/admin/creators/applications/{application_id}/approve",
+        f"/api/v1/admin/affiliates/applications/{application_id}/approve",
         json={"referral_code": "ESCAPE10"},
     )
 
@@ -79,7 +115,7 @@ def test_admin_approval_endpoint_records_admin_and_returns_creator(monkeypatch):
     assert captured["application_id"] == application_id
 
 
-def test_admin_rejection_requires_review_notes_and_records_admin(monkeypatch):
+def test_admin_rejection_endpoint_requires_review_notes_and_records_admin(monkeypatch):
     client, admin = _client()
     application_id = uuid4()
     captured = {}
@@ -89,7 +125,7 @@ def test_admin_rejection_requires_review_notes_and_records_admin(monkeypatch):
 
     monkeypatch.setattr(admin_creators_api, "reject_admin_creator_application", fake_reject)
     response = client.post(
-        f"/api/v1/admin/creators/applications/{application_id}/reject",
+        f"/api/v1/admin/affiliates/applications/{application_id}/reject",
         json={"review_notes": "Application does not meet programme requirements."},
     )
 
@@ -102,7 +138,7 @@ def test_admin_rejection_requires_review_notes_and_records_admin(monkeypatch):
 def test_admin_rejects_invalid_referral_code_payload():
     client, _ = _client()
     response = client.post(
-        f"/api/v1/admin/creators/applications/{uuid4()}/approve",
+        f"/api/v1/admin/affiliates/applications/{uuid4()}/approve",
         json={"referral_code": "bad"},
     )
     assert response.status_code == 422

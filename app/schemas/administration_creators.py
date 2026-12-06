@@ -45,6 +45,17 @@ class AdminCreatorReferralCode(BaseModel):
     deactivated_at: datetime | None = None
 
 
+class AdminAffiliatePayoutDetails(BaseModel):
+    details_configured: bool
+    method: str | None = None
+    payout_method: str | None = None
+    account_holder_name: str | None = None
+    bank_name: str | None = None
+    account_number: str | None = None
+    branch_code: str | None = None
+    payshap_phone: str | None = None
+
+
 class AdminAffiliateItem(BaseModel):
     id: UUID
     account_id: UUID
@@ -54,6 +65,7 @@ class AdminAffiliateItem(BaseModel):
     approved_at: datetime
     created_at: datetime
     referral_codes: list[AdminCreatorReferralCode]
+    payout: AdminAffiliatePayoutDetails
 
 
 class AdminAffiliateListResponse(BaseModel):

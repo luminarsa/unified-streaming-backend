@@ -112,23 +112,33 @@ def list_affiliates(
     limit: int = 50,
     offset: int = 0,
 ) -> dict:
-    query = (
+    count_query = db.query(CreatorProfile.id)
+    if status:
+        count_query = count_query.filter(CreatorProfile.status == status)
+    total = count_query.count()
+
+    creator_query = db.query(CreatorProfile.id)
+    if status:
+        creator_query = creator_query.filter(CreatorProfile.status == status)
+    creator_ids = [
+        row[0]
+        for row in (
+            creator_query
+            .order_by(CreatorProfile.approved_at.desc())
+            .offset(offset)
+            .limit(limit)
+            .all()
+        )
+    ]
+    if not creator_ids:
+        return {"total": total, "items": []}
+
+    rows = (
         db.query(CreatorProfile, Account, CreatorReferralCode)
         .join(Account, Account.id == CreatorProfile.account_id)
         .outerjoin(CreatorReferralCode, CreatorReferralCode.creator_id == CreatorProfile.id)
-    )
-    if status:
-        query = query.filter(CreatorProfile.status == status)
-
-    total = (
-        db.query(CreatorProfile.id)
-        .filter(CreatorProfile.status == status if status else True)
-        .count()
-    )
-    rows = (
-        query.order_by(CreatorProfile.approved_at.desc(), CreatorReferralCode.created_at.asc())
-        .offset(offset)
-        .limit(limit)
+        .filter(CreatorProfile.id.in_(creator_ids))
+        .order_by(CreatorProfile.approved_at.desc(), CreatorReferralCode.created_at.asc())
         .all()
     )
 

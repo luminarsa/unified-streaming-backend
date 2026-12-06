@@ -552,3 +552,45 @@ def test_abandoned_or_pending_discounted_invoice_does_not_consume_discount():
     assert discount == Decimal("1.33")
     assert amount == Decimal("11.94")
     assert returned_attribution is attribution
+
+
+def test_creator_dashboard_pending_application_includes_zeroed_dashboard():
+    from app.services.creator_program import creator_dashboard
+
+    application = SimpleNamespace(
+        id=uuid4(),
+        status="pending",
+        display_name="New affiliate",
+        promotion_description="Social promotion",
+        created_at=datetime(2026, 12, 6, tzinfo=timezone.utc),
+        reviewed_at=None,
+    )
+    db = MagicMock()
+    db.query.side_effect = [
+        _mock_query(first=None),
+        _mock_query(first=application),
+        _mock_query(all=[]),
+    ]
+
+    result = creator_dashboard(db, uuid4())
+
+    assert result["creator_status"] == "pending"
+    assert result["dashboard"]["performance"]["total_referrals"] == 0
+    assert result["dashboard"]["earnings"]["projected_commission_usd"] == "0.00"
+    assert result["dashboard"]["payout"]["details_configured"] is False
+
+
+def test_projected_creator_commissions_only_include_future_cycles():
+    from app.services.creator_program import _project_future_creator_commissions
+
+    projected = _project_future_creator_commissions({
+        "one_paid_cycle": [Decimal("100.00")],
+        "two_paid_cycles": [Decimal("80.00"), Decimal("80.00")],
+        "three_paid_cycles": [Decimal("50.00"), Decimal("50.00"), Decimal("50.00")],
+        "no_paid_cycles": [],
+    })
+
+    # One paid cycle: future cycle 2 (15%) + cycle 3 (10%) = $25.
+    # Two paid cycles: future cycle 3 (10%) = $8.
+    # Three paid cycles: no remaining commission cycles.
+    assert projected == Decimal("33.00")

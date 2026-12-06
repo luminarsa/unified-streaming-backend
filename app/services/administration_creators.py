@@ -10,11 +10,13 @@ from app.models.creator_program import (
     CreatorApplicationMarketingChannel,
     CreatorProfile,
     CreatorReferralCode,
+    CreatorPayoutProfile,
 )
 from app.services.creator_program import (
     approve_creator_application,
     reject_creator_application,
     normalize_code,
+    creator_payout_details_data,
 )
 
 
@@ -134,16 +136,17 @@ def list_affiliates(
         return {"total": total, "items": []}
 
     rows = (
-        db.query(CreatorProfile, Account, CreatorReferralCode)
+        db.query(CreatorProfile, Account, CreatorReferralCode, CreatorPayoutProfile)
         .join(Account, Account.id == CreatorProfile.account_id)
         .outerjoin(CreatorReferralCode, CreatorReferralCode.creator_id == CreatorProfile.id)
+        .outerjoin(CreatorPayoutProfile, CreatorPayoutProfile.creator_id == CreatorProfile.id)
         .filter(CreatorProfile.id.in_(creator_ids))
         .order_by(CreatorProfile.approved_at.desc(), CreatorReferralCode.created_at.asc())
         .all()
     )
 
     affiliates_by_id = {}
-    for creator, account, referral_code in rows:
+    for creator, account, referral_code, payout_profile in rows:
         item = affiliates_by_id.setdefault(
             creator.id,
             {
@@ -155,6 +158,7 @@ def list_affiliates(
                 "approved_at": creator.approved_at,
                 "created_at": creator.created_at,
                 "referral_codes": [],
+                "payout": creator_payout_details_data(payout_profile),
             },
         )
         if referral_code:

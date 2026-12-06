@@ -686,6 +686,40 @@ def _project_future_creator_commissions(payment_amounts_by_account: dict) -> Dec
     return projected.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
+def creator_payout_details_data(payout_profile: CreatorPayoutProfile | None) -> dict:
+    """Return payout details for the authenticated affiliate or an authorized admin."""
+    if not payout_profile:
+        return {
+            "details_configured": False,
+            "method": None,
+            "payout_method": None,
+            "account_holder_name": None,
+            "bank_name": None,
+            "account_number": None,
+            "branch_code": None,
+            "payshap_phone": None,
+        }
+
+    from app.services.payment_security import decrypt_payment_token
+
+    return {
+        "details_configured": True,
+        "method": payout_profile.payout_method,
+        "payout_method": payout_profile.payout_method,
+        "account_holder_name": payout_profile.account_holder_name,
+        "bank_name": payout_profile.bank_name,
+        "account_number": (
+            decrypt_payment_token(payout_profile.account_number_encrypted)
+            if payout_profile.account_number_encrypted else None
+        ),
+        "branch_code": payout_profile.branch_code,
+        "payshap_phone": (
+            decrypt_payment_token(payout_profile.payshap_phone_encrypted)
+            if payout_profile.payshap_phone_encrypted else None
+        ),
+    }
+
+
 def creator_dashboard(db: Session, account_id):
     creator = db.query(CreatorProfile).filter(CreatorProfile.account_id == account_id).first()
     if not creator:
@@ -893,6 +927,8 @@ def creator_dashboard(db: Session, account_id):
         "streams": 2,
     } if current_benefit else None
 
+    payout_data = creator_payout_details_data(payout_profile)
+
     dashboard = {
         "performance": {
             "total_referrals": referral_count,
@@ -929,10 +965,7 @@ def creator_dashboard(db: Session, account_id):
                 for item in referral_codes
             ],
         },
-        "payout": {
-            "details_configured": payout_profile is not None,
-            "method": payout_profile.payout_method if payout_profile else None,
-        },
+        "payout": payout_data,
         "recent_commissions": recent_commission_data,
         "recent_payouts": recent_payout_data,
         "benefit_period": benefit_period_data,

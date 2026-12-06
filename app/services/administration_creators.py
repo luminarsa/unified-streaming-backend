@@ -12,6 +12,7 @@ from app.models.creator_program import (
 from app.services.creator_program import (
     approve_creator_application,
     reject_creator_application,
+    normalize_code,
 )
 
 
@@ -109,6 +110,7 @@ def approve_admin_creator_application(
     referral_code: str,
     admin_account_id: UUID,
 ) -> dict:
+    normalized_code = normalize_code(referral_code)
     try:
         # The creator service's reviewer_account_id references customer accounts,
         # not admin_accounts. Keep that field NULL and record the real admin actor
@@ -130,7 +132,7 @@ def approve_admin_creator_application(
             "application_id": str(application_id),
             "creator_profile_id": str(creator.id),
             "creator_account_id": str(creator.account_id),
-            "referral_code": referral_code.strip().upper(),
+            "referral_code": normalized_code,
         },
     ))
     db.commit()
@@ -138,7 +140,7 @@ def approve_admin_creator_application(
     return {
         "application_id": application_id,
         "creator_profile_id": creator.id,
-        "referral_code": referral_code.strip().upper(),
+        "referral_code": normalized_code,
     }
 
 

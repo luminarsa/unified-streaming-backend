@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.api.v1.administration_dependencies import get_current_admin
 from app.db.session import get_db
 from app.schemas.administration_creators import (
+    AdminAffiliateListResponse,
     AdminApproveCreatorApplicationRequest,
     AdminCreatorApplicationItem,
     AdminCreatorApplicationListResponse,
@@ -16,15 +17,34 @@ from app.schemas.administration_creators import (
 from app.services.administration_creators import (
     approve_admin_creator_application,
     get_creator_application,
+    list_affiliates,
     list_creator_applications,
     reject_admin_creator_application,
 )
 
 
 router = APIRouter(
-    prefix="/admin/creators",
-    tags=["Administrator - Creator Applications"],
+    prefix="/admin/affiliates",
+    tags=["Administrator - Affiliates"],
 )
+
+
+@router.get("", response_model=AdminAffiliateListResponse)
+def admin_list_affiliates(
+    status: Literal["approved", "suspended", "terminated"] | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    _auth_context: dict = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    result = list_affiliates(db=db, status=status, limit=limit, offset=offset)
+    return {
+        "success": True,
+        "total": result["total"],
+        "limit": limit,
+        "offset": offset,
+        "items": result["items"],
+    }
 
 
 @router.get("/applications", response_model=AdminCreatorApplicationListResponse)
@@ -72,7 +92,7 @@ def admin_approve_creator_application(
     )
     return {
         "success": True,
-        "message": "Creator application approved and the creator benefit has been provisioned.",
+        "message": "Creator application approved and the affiliate has been provisioned.",
         "application_id": application_id,
         "status": "approved",
         **result,

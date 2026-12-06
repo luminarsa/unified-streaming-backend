@@ -9,7 +9,7 @@ from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
 from app.models.identity import Account
-from app.models.commercial import Plan, Subscription
+from app.models.commercial import Card2CryptoPayment, Plan, Subscription
 from app.models.payment_transaction import PaymentTransaction
 from app.services.mailing_system.email_service import send_email
 
@@ -615,6 +615,77 @@ def process_creator_benefit_renewals(db: Session) -> dict:
     return {"renewed": renewed, "expired": expired, "checked_at": now.isoformat()}
 
 
+def _empty_creator_dashboard() -> dict:
+    """Stable zero-value dashboard returned before an account is approved."""
+    return {
+        "performance": {
+            "total_referrals": 0,
+            "paid_referrals": 0,
+            "conversion_rate_percent": "0.00",
+            "successful_subscription_payments": 0,
+        },
+        "earnings": {
+            "currency": "USD",
+            "lifetime_earned_usd": "0.00",
+            "pending_commission_usd": "0.00",
+            "available_commission_usd": "0.00",
+            "reserved_commission_usd": "0.00",
+            "projected_commission_usd": "0.00",
+            "projected_commission_currency": "USD",
+            "reserved_payout_zar": "0.00",
+            "paid_out_zar": "0.00",
+            "recovery_balance_zar": "0.00",
+            "projection_method": (
+                "Estimated future cycle 2 and cycle 3 commissions using each "
+                "referred customer's latest successful captured USD payment. "
+                "Projections are not guaranteed earnings."
+            ),
+        },
+        "referrals": {
+            "codes": [],
+        },
+        "payout": {
+            "details_configured": False,
+            "method": None,
+        },
+        "recent_commissions": [],
+        "recent_payouts": [],
+        "benefit_period": None,
+    }
+
+
+def _project_future_creator_commissions(payment_amounts_by_account: dict) -> Decimal:
+    """Estimate only future eligible cycles, using the latest captured amount per customer."""
+    rates = {
+        2: Decimal("0.15"),
+        3: Decimal("0.10"),
+    }
+    projected = Decimal("0.00")
+
+    for captured_amounts in payment_amounts_by_account.values():
+        completed_cycles = len(captured_amounts)
+        if completed_cycles < 1 or completed_cycles >= 3:
+            continue
+
+        try:
+            latest_captured = Decimal(str(captured_amounts[-1])).quantize(Decimal("0.01"))
+        except (ArithmeticError, TypeError, ValueError):
+            continue
+
+        if not latest_captured.is_finite() or latest_captured <= 0:
+            continue
+
+        for future_cycle in range(completed_cycles + 1, 4):
+            rate = rates.get(future_cycle)
+            if rate is not None:
+                projected += (latest_captured * rate).quantize(
+                    Decimal("0.01"),
+                    rounding=ROUND_HALF_UP,
+                )
+
+    return projected.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
 def creator_dashboard(db: Session, account_id):
     creator = db.query(CreatorProfile).filter(CreatorProfile.account_id == account_id).first()
     if not creator:
@@ -644,18 +715,20 @@ def creator_dashboard(db: Session, account_id):
                 "submitted_at": application.created_at.isoformat() if application.created_at else None,
                 "reviewed_at": application.reviewed_at.isoformat() if application.reviewed_at else None,
             } if application else None,
+            "dashboard": _empty_creator_dashboard(),
         }
 
-    code = db.query(CreatorReferralCode).filter(
+    referral_codes = db.query(CreatorReferralCode).filter(
         CreatorReferralCode.creator_id == creator.id,
-        CreatorReferralCode.is_active.is_(True),
-    ).first()
+    ).order_by(CreatorReferralCode.created_at.asc()).all()
+    active_code = next((item for item in referral_codes if item.is_active), None)
 
     available_usd = db.query(
         func.coalesce(func.sum(CreatorCommissionLedger.commission_amount), 0)
     ).filter(
         CreatorCommissionLedger.creator_id == creator.id,
         CreatorCommissionLedger.status == "available",
+        CreatorCommissionLedger.currency == "USD",
     ).scalar() or Decimal("0.00")
 
     pending_usd = db.query(
@@ -663,6 +736,23 @@ def creator_dashboard(db: Session, account_id):
     ).filter(
         CreatorCommissionLedger.creator_id == creator.id,
         CreatorCommissionLedger.status == "pending",
+        CreatorCommissionLedger.currency == "USD",
+    ).scalar() or Decimal("0.00")
+
+    reserved_usd = db.query(
+        func.coalesce(func.sum(CreatorCommissionLedger.commission_amount), 0)
+    ).filter(
+        CreatorCommissionLedger.creator_id == creator.id,
+        CreatorCommissionLedger.status == "reserved",
+        CreatorCommissionLedger.currency == "USD",
+    ).scalar() or Decimal("0.00")
+
+    lifetime_earned_usd = db.query(
+        func.coalesce(func.sum(CreatorCommissionLedger.commission_amount), 0)
+    ).filter(
+        CreatorCommissionLedger.creator_id == creator.id,
+        CreatorCommissionLedger.currency == "USD",
+        CreatorCommissionLedger.status.in_(("pending", "available", "reserved", "paid", "offset")),
     ).scalar() or Decimal("0.00")
 
     reserved_zar = db.query(
@@ -685,12 +775,65 @@ def creator_dashboard(db: Session, account_id):
         CreatorPayoutItem.status == "paid",
     ).scalar() or Decimal("0.00")
 
-    referrals = db.query(func.count(ReferralAttribution.id)).filter(
-        ReferralAttribution.creator_id == creator.id
-    ).scalar() or 0
+    referral_account_ids = [
+        row[0]
+        for row in db.query(ReferralAttribution.referred_account_id).filter(
+            ReferralAttribution.creator_id == creator.id
+        ).all()
+    ]
+    referral_count = len(referral_account_ids)
 
-    paid_referrals = db.query(func.count(func.distinct(CreatorCommissionLedger.referred_account_id))).filter(
-        CreatorCommissionLedger.creator_id == creator.id
+    payment_amounts_by_account = {}
+    successful_payment_count = 0
+    if referral_account_ids:
+        successful_payments = db.query(
+            PaymentTransaction,
+            Card2CryptoPayment,
+        ).outerjoin(
+            Card2CryptoPayment,
+            Card2CryptoPayment.payment_transaction_id == PaymentTransaction.id,
+        ).filter(
+            PaymentTransaction.account_id.in_(referral_account_ids),
+            PaymentTransaction.status == "completed",
+            PaymentTransaction.currency == "USD",
+            PaymentTransaction.transaction_type.in_(("initial", "renewal")),
+        ).order_by(
+            PaymentTransaction.account_id.asc(),
+            func.coalesce(
+                PaymentTransaction.completed_at,
+                PaymentTransaction.created_at,
+            ).asc(),
+            PaymentTransaction.created_at.asc(),
+        ).all()
+
+        for transaction, card_payment in successful_payments:
+            captured_amount = (
+                card_payment.value_coin
+                if card_payment and card_payment.value_coin is not None
+                else transaction.amount
+            )
+            payment_amounts_by_account.setdefault(transaction.account_id, []).append(
+                captured_amount
+            )
+
+        successful_payment_count = sum(
+            len(amounts) for amounts in payment_amounts_by_account.values()
+        )
+
+    paid_referral_count = len(payment_amounts_by_account)
+    conversion_rate = (
+        (Decimal(paid_referral_count) / Decimal(referral_count)) * Decimal("100")
+        if referral_count
+        else Decimal("0.00")
+    ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    projected_usd = _project_future_creator_commissions(payment_amounts_by_account)
+
+    commissioned_customer_count = db.query(
+        func.count(func.distinct(CreatorCommissionLedger.referred_account_id))
+    ).filter(
+        CreatorCommissionLedger.creator_id == creator.id,
+        CreatorCommissionLedger.status != "reversed",
     ).scalar() or 0
 
     payout_profile = db.query(CreatorPayoutProfile).filter(
@@ -710,11 +853,90 @@ def creator_dashboard(db: Session, account_id):
         CreatorPayoutItem.creator_id == creator.id
     ).order_by(CreatorPayoutItem.created_at.desc()).limit(10).all()
 
+    recent_commission_data = [
+        {
+            "id": str(entry.id),
+            "cycle": entry.cycle_number,
+            "rate": str(entry.commission_rate),
+            "captured_amount": str(entry.captured_amount),
+            "commission_amount": str(entry.commission_amount),
+            "currency": entry.currency,
+            "commission_amount_zar": str(entry.commission_amount_zar) if entry.commission_amount_zar is not None else None,
+            "status": entry.status,
+            "created_at": entry.created_at.isoformat(),
+        }
+        for entry in recent_commissions
+    ]
+    recent_payout_data = [
+        {
+            "id": str(item.id),
+            "amount": str(item.amount),
+            "currency": item.currency,
+            "status": item.status,
+            "payout_method": item.payout_method,
+            "paid_at": item.paid_at.isoformat() if item.paid_at else None,
+        }
+        for item in recent_payouts
+    ]
+    benefit_period_data = {
+        "start": current_benefit.period_start.isoformat(),
+        "end": current_benefit.period_end.isoformat(),
+        "qualifying_referrals": current_benefit.qualifying_referrals,
+        "required_referrals": 2,
+        "plan": "HOUSEHOLD_PLUS",
+        "streams": 2,
+    } if current_benefit else None
+
+    dashboard = {
+        "performance": {
+            "total_referrals": referral_count,
+            "paid_referrals": paid_referral_count,
+            "conversion_rate_percent": str(conversion_rate),
+            "successful_subscription_payments": successful_payment_count,
+        },
+        "earnings": {
+            "currency": "USD",
+            "lifetime_earned_usd": str(lifetime_earned_usd),
+            "pending_commission_usd": str(pending_usd),
+            "available_commission_usd": str(available_usd),
+            "reserved_commission_usd": str(reserved_usd),
+            "projected_commission_usd": str(projected_usd),
+            "projected_commission_currency": "USD",
+            "reserved_payout_zar": str(reserved_zar),
+            "paid_out_zar": str(paid_zar),
+            "recovery_balance_zar": str(creator.debt_balance_zar or Decimal("0.00")),
+            "projection_method": (
+                "Estimated future cycle 2 and cycle 3 commissions using each "
+                "referred customer's latest successful captured USD payment. "
+                "Projections are not guaranteed earnings."
+            ),
+        },
+        "referrals": {
+            "codes": [
+                {
+                    "id": str(item.id),
+                    "code": item.code,
+                    "is_active": item.is_active,
+                    "created_at": item.created_at.isoformat() if item.created_at else None,
+                    "deactivated_at": item.deactivated_at.isoformat() if item.deactivated_at else None,
+                }
+                for item in referral_codes
+            ],
+        },
+        "payout": {
+            "details_configured": payout_profile is not None,
+            "method": payout_profile.payout_method if payout_profile else None,
+        },
+        "recent_commissions": recent_commission_data,
+        "recent_payouts": recent_payout_data,
+        "benefit_period": benefit_period_data,
+    }
+
     return {
         "creator_status": creator.status,
-        "referral_code": code.code if code else None,
-        "referral_count": referrals,
-        "commissioned_customer_count": paid_referrals,
+        "referral_code": active_code.code if active_code else None,
+        "referral_count": referral_count,
+        "commissioned_customer_count": commissioned_customer_count,
         "commission_currency": "USD",
         "available_commission_usd": str(available_usd),
         "pending_commission_usd": str(pending_usd),
@@ -723,41 +945,11 @@ def creator_dashboard(db: Session, account_id):
         "recovery_balance_zar": str(creator.debt_balance_zar or Decimal("0.00")),
         "payout_details_configured": payout_profile is not None,
         "payout_method": payout_profile.payout_method if payout_profile else None,
-        "recent_commissions": [
-            {
-                "id": str(entry.id),
-                "cycle": entry.cycle_number,
-                "rate": str(entry.commission_rate),
-                "captured_amount": str(entry.captured_amount),
-                "commission_amount": str(entry.commission_amount),
-                "currency": entry.currency,
-                "commission_amount_zar": str(entry.commission_amount_zar) if entry.commission_amount_zar is not None else None,
-                "status": entry.status,
-                "created_at": entry.created_at.isoformat(),
-            }
-            for entry in recent_commissions
-        ],
-        "recent_payouts": [
-            {
-                "id": str(item.id),
-                "amount": str(item.amount),
-                "currency": item.currency,
-                "status": item.status,
-                "payout_method": item.payout_method,
-                "paid_at": item.paid_at.isoformat() if item.paid_at else None,
-            }
-            for item in recent_payouts
-        ],
-        "benefit_period": {
-            "start": current_benefit.period_start.isoformat(),
-            "end": current_benefit.period_end.isoformat(),
-            "qualifying_referrals": current_benefit.qualifying_referrals,
-            "required_referrals": 2,
-            "plan": "HOUSEHOLD_PLUS",
-            "streams": 2,
-        } if current_benefit else None,
+        "recent_commissions": recent_commission_data,
+        "recent_payouts": recent_payout_data,
+        "benefit_period": benefit_period_data,
+        "dashboard": dashboard,
     }
-
 
 def prepare_weekly_payout_batch(
     db: Session,

@@ -15,6 +15,7 @@ from app.api.v1.card2crypto import router as card2crypto_router
 from app.api.v1.creators import router as creators_router
 from app.api.v1.administration_auth import router as administration_auth_router
 from app.api.v1.administration_dashboard import router as administration_dashboard_router
+from app.api.v1.administration_creators import router as administration_creators_router
 
 api_router = APIRouter()
 
@@ -25,6 +26,7 @@ api_router.include_router(platforms_router)
 api_router.include_router(auth_router)
 api_router.include_router(administration_auth_router)
 api_router.include_router(administration_dashboard_router)
+api_router.include_router(administration_creators_router)
 api_router.include_router(account_router)
 api_router.include_router(
     devices.router,

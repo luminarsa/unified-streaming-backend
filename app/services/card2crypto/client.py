@@ -2,7 +2,6 @@
 import logging
 
 from decimal import Decimal, InvalidOperation
-from urllib.parse import quote
 
 import httpx
 
@@ -112,9 +111,8 @@ async def create_payment_wallet(
     """
     Generate a temporary Card2Crypto payment wallet.
 
-    Card2Crypto's example uses a triple-URL-encoded callback parameter.
-    We encode it twice here; httpx performs the third encoding when
-    constructing the query string.
+    The callback is passed as a normal URL value. httpx performs the
+    single required query-string encoding when it builds the wallet request.
 
     Returns:
         {
@@ -140,14 +138,11 @@ async def create_payment_wallet(
             "The Card2Crypto callback URL must use HTTPS."
         )
 
-    callback_encoded_twice = quote(
-        quote(callback_url, safe=""),
-        safe="",
-    )
-
     params = {
         "address": merchant_wallet,
-        "callback": callback_encoded_twice,
+        # Pass the actual callback URL. httpx encodes this query parameter
+        # once; pre-encoding here breaks the callback URL at Card2Crypto.
+        "callback": callback_url,
     }
 
     try:

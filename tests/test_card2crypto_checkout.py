@@ -1,3 +1,5 @@
+import asyncio
+
 from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
 
@@ -55,8 +57,7 @@ def test_hosted_checkout_url_rejects_invalid_values(address_in, email, currency)
         )
 
 
-@pytest.mark.asyncio
-async def test_wallet_creation_passes_raw_callback_for_one_http_encoding(monkeypatch):
+def test_wallet_creation_passes_raw_callback_for_one_http_encoding(monkeypatch):
     captured = {}
 
     wallet_response = {
@@ -102,10 +103,10 @@ async def test_wallet_creation_passes_raw_callback_for_one_http_encoding(monkeyp
         "?number=transaction-123&callback_token=raw%2Ftoken%3D"
     )
 
-    result = await card2crypto_client.create_payment_wallet(
+    result = asyncio.run(card2crypto_client.create_payment_wallet(
         merchant_wallet="0x" + "2" * 40,
         callback_url=callback_url,
-    )
+    ))
 
     assert captured["url"] == card2crypto_client.CARD2CRYPTO_WALLET_URL
     assert captured["params"]["callback"] == callback_url
@@ -119,10 +120,9 @@ async def test_wallet_creation_passes_raw_callback_for_one_http_encoding(monkeyp
     assert result["ipn_token"] == wallet_response["ipn_token"]
 
 
-@pytest.mark.asyncio
-async def test_wallet_creation_rejects_non_https_callback():
+def test_wallet_creation_rejects_non_https_callback():
     with pytest.raises(Card2CryptoError, match="must use HTTPS"):
-        await card2crypto_client.create_payment_wallet(
+        asyncio.run(card2crypto_client.create_payment_wallet(
             merchant_wallet="0x" + "2" * 40,
             callback_url="http://api.luminatv.xyz/callback",
-        )
+        ))

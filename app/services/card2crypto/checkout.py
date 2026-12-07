@@ -62,6 +62,44 @@ def _money(value: Decimal) -> Decimal:
     )
 
 
+def build_hosted_checkout_url(
+    address_in: str,
+    amount: Decimal,
+    email: str,
+    currency: str = "USD",
+) -> str:
+    """
+    Build the Card2Crypto hosted payment URL.
+
+    Card2Crypto returns address_in already URL-encoded. It is an opaque
+    encrypted wallet value and must be copied into the payment URL exactly
+    as returned. Encoding it again changes the value Card2Crypto receives.
+    """
+
+    if not address_in:
+        raise ValueError("Card2Crypto did not return an encrypted wallet address.")
+
+    if any(character in address_in for character in ("&", "?", "#", " ", "\t", "\r", "\n")):
+        raise ValueError("Card2Crypto returned an invalid encrypted wallet address.")
+
+    if not email:
+        raise ValueError("A customer email address is required for Card2Crypto checkout.")
+
+    if not currency or len(currency) != 3:
+        raise ValueError("A valid checkout currency is required.")
+
+    encoded_params = urlencode({
+        "amount": f"{amount:.2f}",
+        "provider": CARD2CRYPTO_PROVIDER,
+        "email": email,
+        "currency": currency.upper(),
+    })
+
+    # Do not put address_in through urlencode: Card2Crypto has already
+    # encoded this opaque value and requires it to be preserved verbatim.
+    return f"{CARD2CRYPTO_CHECKOUT_BASE_URL}?address={address_in}&{encoded_params}"
+
+
 async def create_card2crypto_checkout(
     db: Session,
     account_id: UUID,
@@ -330,18 +368,11 @@ async def create_card2crypto_checkout(
         # 10. Build hosted checkout URL.
         # --------------------------------------------------
 
-        checkout_params = {
-            "address": wallet["address_in"],
-            "amount": f"{usd_amount:.2f}",
-            "email": account.email,
-            "currency": "USD",
-            "provider": CARD2CRYPTO_PROVIDER,
-        }
-
-        checkout_url = (
-            CARD2CRYPTO_CHECKOUT_BASE_URL
-            + "?"
-            + urlencode(checkout_params)
+        checkout_url = build_hosted_checkout_url(
+            address_in=wallet["address_in"],
+            amount=usd_amount,
+            email=account.email,
+            currency="USD",
         )
         # --------------------------------------------------
         # 11. Store Card2Crypto-specific information.

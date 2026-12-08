@@ -173,9 +173,16 @@ def process_card2crypto_payment(
                 received_amount,
             )
 
-            raise ValueError(
-                "The received payment amount does not match the checkout amount."
-            )
+            # The failed state is already committed. Return normally so
+            # Card2Crypto receives an acknowledgement instead of repeatedly
+            # delivering a notification for a terminally rejected payment.
+            return {
+                "success": False,
+                "message": "Received amount did not match the checkout amount.",
+                "payment_reference": payment_reference,
+                "payment_status": "failed",
+                "already_processed": False,
+            }
 
         # --------------------------------------------------
         # 5. Prevent reuse of transaction hashes.

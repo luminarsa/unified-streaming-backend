@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     # AES-256 encryption key for payment tokens.
     # Generate this once and keep it in your .env file.
     payment_encryption_key: str = ""
+    # Optional old key for decrypting records during a controlled key rotation.
+    payment_encryption_key_previous: str = ""
 
     # Card2Crypto
     card2crypto_merchant_wallet: str = ""

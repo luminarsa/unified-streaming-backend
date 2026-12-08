@@ -4,7 +4,7 @@ import logging
 import secrets
 
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
@@ -36,11 +36,8 @@ from app.services.card2crypto.client import (
 logger = logging.getLogger(__name__)
 
 
-CARD2CRYPTO_CHECKOUT_BASE_URL = (
-    "https://pay.card2crypto.org/pay.php"
-)
-
-CARD2CRYPTO_PROVIDER = "hosted"
+CARD2CRYPTO_CHECKOUT_BASE_URL = "https://pay.card2crypto.org/pay.php"
+CARD2CRYPTO_HOSTED_DOMAIN = "pay.card2crypto.org"
 
 CARD2CRYPTO_DOMAIN = "pay.card2crypto.org"
 
@@ -330,12 +327,15 @@ async def create_card2crypto_checkout(
         # 10. Build hosted checkout URL.
         # --------------------------------------------------
 
+        # Card2Crypto documents pay.php as its optional Smart Hosted
+        # checkout. It expects domain (not provider=hosted). Its examples
+        # show address/email values URL-encoded before query-string encoding.
         checkout_params = {
             "address": wallet["address_in"],
             "amount": f"{usd_amount:.2f}",
-            "email": account.email,
+            "email": quote(account.email, safe=""),
             "currency": "USD",
-            "provider": CARD2CRYPTO_PROVIDER,
+            "domain": CARD2CRYPTO_HOSTED_DOMAIN,
         }
 
         checkout_url = (

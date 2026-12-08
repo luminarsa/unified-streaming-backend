@@ -4,7 +4,7 @@ import logging
 import secrets
 
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
@@ -36,19 +36,32 @@ from app.services.card2crypto.client import (
 logger = logging.getLogger(__name__)
 
 
-CARD2CRYPTO_CHECKOUT_BASE_URL = (
-    "https://pay.card2crypto.org/pay.php"
-)
-
-CARD2CRYPTO_PROVIDER = "hosted"
-
-CARD2CRYPTO_DOMAIN = "pay.card2crypto.org"
+CARD2CRYPTO_CHECKOUT_BASE_URL = "https://pay.card2crypto.org/pay.php"
+CARD2CRYPTO_HOSTED_DOMAIN = "pay.card2crypto.org"
 
 CARD2CRYPTO_CALLBACK_PATH = (
     "/api/v1/card2crypto/callback"
 )
 
 USD_CENT = Decimal("0.01")
+
+
+def build_smart_hosted_checkout_url(
+    address_in: str,
+    amount: Decimal,
+    email: str,
+) -> str:
+    """Build the documented optional Smart Hosted pay.php URL."""
+    params = {
+        "address": address_in,
+        "amount": f"{_money(Decimal(str(amount))):.2f}",
+        # The provider's examples pre-encode email/address values before
+        # query-string encoding, so the resulting URL contains %2540/%253D.
+        "email": quote(email, safe=""),
+        "currency": "USD",
+        "domain": CARD2CRYPTO_HOSTED_DOMAIN,
+    }
+    return CARD2CRYPTO_CHECKOUT_BASE_URL + "?" + urlencode(params)
 
 
 def _money(value: Decimal) -> Decimal:
@@ -330,18 +343,10 @@ async def create_card2crypto_checkout(
         # 10. Build hosted checkout URL.
         # --------------------------------------------------
 
-        checkout_params = {
-            "address": wallet["address_in"],
-            "amount": f"{usd_amount:.2f}",
-            "email": account.email,
-            "currency": "USD",
-            "provider": CARD2CRYPTO_PROVIDER,
-        }
-
-        checkout_url = (
-            CARD2CRYPTO_CHECKOUT_BASE_URL
-            + "?"
-            + urlencode(checkout_params)
+        checkout_url = build_smart_hosted_checkout_url(
+            address_in=wallet["address_in"],
+            amount=usd_amount,
+            email=account.email,
         )
         # --------------------------------------------------
         # 11. Store Card2Crypto-specific information.

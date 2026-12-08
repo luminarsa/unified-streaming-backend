@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import get_current_account_id, get_db
 from app.services.card2crypto.checkout import create_card2crypto_checkout
-from app.services.card2crypto.client import Card2CryptoError
+from app.services.card2crypto.client import Card2CryptoError, list_payment_providers
 from app.services.card2crypto.callback import handle_card2crypto_callback
 
 
@@ -83,7 +83,7 @@ def card2crypto_payment_callback(
     coin: str,
     txid_in: str,
     txid_out: str,
-    address_in: str,
+    address_in: str | None = None,
     value_forwarded_coin: str | None = None,
     db: Session = Depends(get_db),
 ):
@@ -135,3 +135,17 @@ def card2crypto_payment_callback(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Unable to process Card2Crypto callback.",
         )
+
+
+
+@router.get("/providers")
+async def get_card2crypto_providers() -> dict:
+    """Return live provider availability and minimums from Card2Crypto."""
+    try:
+        return {"providers": await list_payment_providers()}
+    except Card2CryptoError as exc:
+        logger.warning("Card2Crypto provider list is unavailable: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to retrieve Card2Crypto payment providers.",
+        ) from exc

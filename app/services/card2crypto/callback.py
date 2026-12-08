@@ -60,7 +60,7 @@ def handle_card2crypto_callback(
     coin: str,
     txid_in: str,
     txid_out: str,
-    address_in: str,
+    address_in: str | None = None,
     value_forwarded_coin: str | None = None,
 ) -> dict:
     """
@@ -120,14 +120,11 @@ def handle_card2crypto_callback(
     # 3. Validate receiving address.
     # --------------------------------------------------
 
-    if not address_in:
-        raise ValueError(
-            "Card2Crypto receiving address is missing."
-        )
-
-    if (
-        payment.polygon_address_in.lower()
-        != address_in.lower()
+    # Card2Crypto's documented callback example omits address_in, although
+    # some callback payloads include it. Verify it whenever supplied; the
+    # callback token and unique payment reference authenticate the event.
+    if address_in and (
+        payment.polygon_address_in.lower() != address_in.lower()
     ):
         logger.warning(
             "Card2Crypto receiving address mismatch. Reference: %s",

@@ -16,6 +16,7 @@ from app.models.commercial import Plan, Subscription
 from app.models.identity import Account
 from app.models.onevoucher_payment import OneVoucherPayment
 from app.models.payment_transaction import PaymentTransaction
+from app.services.subscription_periods import calculate_queued_subscription_period
 
 CENT = Decimal("0.01")
 
@@ -104,10 +105,10 @@ def create_onevoucher_checkout(db: Session, account_id: UUID, plan_id: UUID, ide
 
         existing_subscription = db.query(Subscription).filter(
             Subscription.account_id == account_id,
-            Subscription.status.in_(["pending", "active"]),
+            Subscription.status == "pending",
         ).order_by(Subscription.created_at.desc()).first()
         if existing_subscription:
-            raise OneVoucherError("This account already has a pending or active subscription. Resolve it before starting another checkout.")
+            raise OneVoucherError("This account already has a pending subscription checkout. Complete or resolve it before starting another checkout.")
 
         subscription = Subscription(
             account_id=account.id, plan_id=plan.id, status="pending",
@@ -186,7 +187,13 @@ def redeem_onevoucher(db: Session, account_id: UUID, transaction_id: UUID, pin: 
             raise OneVoucherError("This voucher PIN has already been submitted.")
 
         now = datetime.now(timezone.utc)
-        period_end = _add_one_month(now)
+        period_start, period_end = calculate_queued_subscription_period(
+            db=db,
+            account_id=account_id,
+            subscription_id=subscription.id,
+            requested_start=now,
+            billing_interval="monthly",
+        )
         attempt = OneVoucherPayment(
             account_id=account_id, subscription_id=subscription.id, plan_id=subscription.plan_id,
             payment_transaction_id=transaction.id, voucher_id=fingerprint,
@@ -197,11 +204,11 @@ def redeem_onevoucher(db: Session, account_id: UUID, transaction_id: UUID, pin: 
 
         # Provisional activation is immediate. Admin review can later invalidate it.
         transaction.status = "processing"
-        transaction.billing_period_start = now
+        transaction.billing_period_start = period_start
         transaction.billing_period_end = period_end
         subscription.status = "active"
         subscription.provider = "onevoucher"
-        subscription.current_period_start = now
+        subscription.current_period_start = period_start
         subscription.current_period_end = period_end
         subscription.next_billing_at = period_end
         subscription.grace_period_ends_at = None
@@ -215,7 +222,7 @@ def redeem_onevoucher(db: Session, account_id: UUID, transaction_id: UUID, pin: 
             "transaction_id": str(transaction.id), "voucher_entry_id": str(attempt.entry_uuid),
             "payment_status": "processing", "subscription_status": "active",
             "admin_review_status": "pending", "amount": str(transaction.amount), "currency": "ZAR",
-            "current_period_start": now.isoformat(), "current_period_end": period_end.isoformat(),
+            "current_period_start": period_start.isoformat(), "current_period_end": period_end.isoformat(),
         }
     except IntegrityError as exc:
         db.rollback()

@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.models.payment_transaction import PaymentTransaction
 from app.models.commercial import Subscription, Plan
+from app.services.subscription_periods import calculate_queued_subscription_period
 from app.services.creator_program import (
     accrue_creator_commission,
     defer_creator_benefit_for_paid_subscription,
@@ -427,8 +428,11 @@ def process_paid_invoice(
         else:
             period_start = payment_date
 
-        period_end = calculate_subscription_period(
-            start_date=period_start,
+        period_start, period_end = calculate_queued_subscription_period(
+            db=db,
+            account_id=transaction.account_id,
+            subscription_id=subscription.id,
+            requested_start=period_start,
             billing_interval=plan.billing_interval,
         )
 

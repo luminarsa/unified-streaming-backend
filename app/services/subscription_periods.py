@@ -9,10 +9,11 @@ from app.models.identity import Account
 
 
 def add_billing_interval(start: datetime, billing_interval: str) -> datetime:
-    """Add a calendar billing interval, clamping to the target month's last day."""
+    """Add a billing interval; monthly plans receive the full day-count of their start month."""
     interval = (billing_interval or "").strip().lower()
     if interval in ("monthly", "month"):
-        months = 1
+        days_in_start_month = calendar.monthrange(start.year, start.month)[1]
+        return start + timedelta(days=days_in_start_month)
     elif interval in ("quarterly", "quarter"):
         months = 3
     elif interval in ("yearly", "annual", "annually", "year"):

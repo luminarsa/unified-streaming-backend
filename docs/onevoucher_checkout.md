@@ -1,48 +1,73 @@
-# Lumina 1Voucher checkout
+# Lumina 1Voucher checkout and administrator verification
 
-## Current implementation state
+## Workflow
 
-The 1Voucher checkout foundation is registered under `/api/v1/onevoucher`.
-It creates a pending Lumina subscription and ZAR payment transaction, accepts
-16-digit PIN submissions, records one row per attempt, prevents duplicate PIN
-submissions using a SHA-256 fingerprint, and activates the subscription only
-after a successful provider result matching the checkout amount.
+Flash's merchant API is not available to Lumina yet. The current workflow is
+therefore a customer-submitted voucher followed by manual administrator
+verification. Lumina does not claim to have independently validated a voucher.
 
-**The live Flash API is not connected yet.** Flash requires a merchant account,
-account-specific API credentials, and its current integration documentation.
-Until those are supplied, `ONEVOUCHER_MODE=flash` fails closed and never
-pretends a PIN was redeemed.
+1. The customer creates a ZAR subscription checkout.
+2. The customer submits a 16-digit voucher PIN.
+3. Lumina encrypts the PIN immediately using Fernet and stores only ciphertext.
+   A keyed HMAC fingerprint is stored separately for duplicate-PIN detection.
+4. Lumina immediately marks the payment transaction completed and activates
+   the subscription for one calendar month. The voucher is flagged pending
+   administrator verification.
+5. An authorised administrator retrieves the decrypted PIN through the
+   protected admin endpoint and checks/redeems it externally.
+6. The administrator approves or invalidates the voucher.
+7. An invalid voucher cancels the subscription and adds one strike to the
+   paying account. At three active strikes the account is terminated and all
+   customer sessions are revoked.
+8. Administrators can reverse an individual strike with a reason, or reinstate
+   a terminated account. Reinstatement preserves strikes unless the admin
+   explicitly sets `reset_strikes: true`.
 
-## Database
+Strikes apply across the customer's entire account, not to a single checkout.
+A reversed strike is removed from the account-wide active strike count.
+Customer login and existing API sessions are blocked while account status is
+`terminated`.
 
-Run `database/sql/onevoucher_payments.sql` once against the same PostgreSQL
-database as the backend. It is safe to rerun.
+## Encryption keys
 
-## Non-production end-to-end simulation
-
-Set these environment variables only in a local/test deployment. The fingerprint secret must be a long random secret; alternatively, the existing PAYMENT_ENCRYPTION_KEY is used as a fallback:
+Set these as environment variables in local development and Render:
 
 ```env
-ONEVOUCHER_MODE=mock
-ONEVOUCHER_PIN_FINGERPRINT_KEY=replace-with-a-long-random-secret
-ENVIRONMENT=development
+ONEVOUCHER_PIN_ENCRYPTION_KEY=YOUR_FERNET_KEY
+ONEVOUCHER_PIN_FINGERPRINT_KEY=YOUR_LONG_RANDOM_HMAC_SECRET
 ```
 
-Restart the backend after changing environment variables.
+Generate the Fernet key once:
 
-The mock provider accepts only this reserved test PIN:
-
-```text
-1111222233334444
+```powershell
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-Any other valid 16-digit PIN is recorded as a failed, unredeemed attempt.
-The mock provider is explicitly blocked when `ENVIRONMENT` is `production`
-or `prod`. Never use the mock setting in production.
+Generate the fingerprint secret:
 
-## API flow
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
 
-All endpoints require the customer's normal Lumina Bearer access token.
+Keep both keys private, stable, backed up securely, and identical across
+deployments that need to decrypt existing voucher records. Losing or changing
+the encryption key makes existing stored voucher PINs unrecoverable. Never
+commit either key. Do not log decrypted PINs.
+
+## Database migration
+
+Run `database/sql/onevoucher_payments.sql` against the same PostgreSQL
+database as the backend. It is safe to rerun. It upgrades the existing
+fingerprint-only table, adds encrypted PIN and admin review fields, and adds
+account-wide strike/termination fields.
+
+Older voucher rows created before this upgrade have no encrypted PIN and
+cannot be recovered from their HMAC fingerprints. They remain in history but
+their PIN cannot be revealed.
+
+## Customer API
+
+All customer endpoints require a normal Lumina Bearer token.
 
 ### 1. Create checkout
 
@@ -55,46 +80,81 @@ All endpoints require the customer's normal Lumina Bearer access token.
 }
 ```
 
-The amount is read from the plan's existing `price_minor` field and converted
-from cents to ZAR. For example, 6999 becomes R69.99. The API returns
-`subscription_id` and `transaction_id`. The subscription remains pending.
+The amount comes from the plan's existing `price_minor` field; 6999 is R69.99.
 
-### 2. Submit voucher PIN
+### 2. Submit PIN and activate subscription
 
 `POST /api/v1/onevoucher/redeem`
 
 ```json
 {
   "transaction_id": "TRANSACTION-UUID-FROM-CHECKOUT",
-  "pin": "1111222233334444"
+  "pin": "1234567890123456"
 }
 ```
 
-A successful mock result marks the payment transaction completed, marks the
-voucher attempt redeemed/successful, and activates the subscription for one
-calendar month. A rejected mock PIN is recorded as failed/unredeemed; the
-checkout remains pending so the customer can submit another voucher.
+A validly formatted PIN is accepted and encrypted; this is not an automatic
+voucher validity check. The subscription activates immediately and the API
+returns `voucher_entry_id` for traceability.
 
-### 3. Check payment status
+### 3. Check status
 
 `GET /api/v1/onevoucher/transactions/{transaction_id}`
 
-Returns the payment state and safe voucher-attempt metadata. It never returns
-the submitted PIN or its fingerprint.
+Returns the account ID, account strike count/status, subscription and safe
+voucher review metadata. It never returns the PIN or fingerprint.
 
-## Flash onboarding required before live use
+## Administrator API
 
-Contact Flash via the official 1Voucher business support channel and request:
-- Merchant onboarding and written approval to accept 1Voucher for Lumina subscriptions.
-- Current merchant API documentation and environment/base URLs.
-- The correct platform for the new merchant account (including whether it is
-  Keycloak + Glu Control).
-- Client ID, client secret, API key, merchant account number and any store ID
-  or other required identifiers.
-- Test/sandbox credentials, redemption/status operations, timeout/retry rules,
-  and confirmation of the amount/partial-redemption/change-voucher behaviour.
-- Settlement, fees, reconciliation and support procedures.
+All routes require an administrator Bearer token. The PIN reveal, review,
+strike reversal and reinstatement actions are limited to `admin` and
+`super_admin` roles; `support` cannot retrieve PINs or change account status.
+PIN retrieval and administrative decisions are recorded in `admin_audit_logs`.
 
-Do not send PINs or merchant secrets in GitHub issues, source code, or chat.
-Store issued credentials as Render environment variables after the live adapter
-has been implemented against Flash's supplied documentation.
+- `GET /api/v1/admin/onevoucher/queue` — list voucher submissions awaiting review.
+- `GET /api/v1/admin/onevoucher/vouchers/{entry_uuid}/pin` — decrypt and return the PIN.
+- `POST /api/v1/admin/onevoucher/vouchers/{entry_uuid}/review` — approve or invalidate.
+- `POST /api/v1/admin/onevoucher/vouchers/{entry_uuid}/reverse-strike` — reverse an applied strike.
+- `POST /api/v1/admin/onevoucher/accounts/{account_id}/reinstate` — reinstate a terminated account.
+
+Approve body:
+
+```json
+{"valid": true, "notes": "Checked and redeemed in the 1Voucher merchant portal."}
+```
+
+Invalidate body:
+
+```json
+{"valid": false, "notes": "Voucher was rejected by the merchant portal."}
+```
+
+Reverse strike body:
+
+```json
+{"reason": "Customer provided evidence that the PIN was mistyped during submission."}
+```
+
+Reinstate body:
+
+```json
+{"reason": "Account reviewed and reinstated by support.", "reset_strikes": false}
+```
+
+When `reset_strikes` is false, previous active strikes remain. The admin must
+explicitly choose true to clear the account's active strike count.
+
+## Important operational note
+
+Because subscriptions activate before an admin validates the voucher, this
+workflow has fraud and revenue risk. Keep the review queue monitored and
+consider limiting the provisional access window or restricting high-risk
+account actions until review. Creator benefits/commissions are held until an
+administrator approves the voucher.
+
+## Future Flash integration
+
+When Lumina obtains merchant onboarding, credentials and current Flash API
+documentation, replace the manual verification step with a real provider
+adapter. Until then, do not describe the manual workflow as live Flash
+redemption. Never put merchant credentials or customer PINs in GitHub or chat.

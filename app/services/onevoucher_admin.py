@@ -10,6 +10,7 @@ from app.models.identity import Account, AuthSession
 from app.models.onevoucher_payment import OneVoucherPayment
 from app.models.payment_transaction import PaymentTransaction
 from app.services.onevoucher import _decrypt_voucher_pin
+from app.services.creator_program import accrue_creator_commission, defer_creator_benefit_for_paid_subscription
 
 
 def _now():
@@ -97,6 +98,8 @@ def review_onevoucher(db: Session, auth_context: dict, entry_uuid: UUID, valid: 
         voucher.redemption_state = "redeemed"
         voucher.failure_code = None
         voucher.failure_message = None
+        defer_creator_benefit_for_paid_subscription(db, transaction.account_id, subscription)
+        accrue_creator_commission(db, transaction)
         _audit(db, admin.id, "onevoucher.voucher_approved", {
             "entry_uuid": str(voucher.entry_uuid), "account_id": str(account.id),
         })

@@ -6,6 +6,7 @@ from sqlalchemy import (
     Column,
     DateTime,
     ForeignKey,
+    Integer,
     String,
     Text,
     UniqueConstraint,
@@ -42,6 +43,10 @@ class Account(Base):
         default="active",
         nullable=False,
     )
+
+    # Account-wide active 1Voucher invalid-submission strikes.
+    onevoucher_strikes = Column(Integer, nullable=False, default=0, server_default="0")
+    terminated_at = Column(DateTime(timezone=True), nullable=True)
 
     # Email verification status.
     email_verified = Column(

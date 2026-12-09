@@ -162,7 +162,14 @@ def redeem_onevoucher(db: Session, account_id: UUID, transaction_id: UUID, pin: 
                 OneVoucherPayment.payment_transaction_id == transaction.id
             ).first()
             if prior:
-                return {"success": True, "message": "Voucher already submitted; subscription is active pending admin verification.",
+                message = (
+                    "Voucher has already been approved."
+                    if prior.redemption_status == "successful"
+                    else "Voucher was already submitted and is awaiting administrator verification."
+                    if prior.redemption_status == "pending"
+                    else "This voucher submission has already been reviewed."
+                )
+                return {"success": True, "message": message,
                         "account_id": str(account_id), "subscription_id": str(transaction.subscription_id),
                         "transaction_id": str(transaction.id), "voucher_entry_id": str(prior.entry_uuid),
                         "payment_status": transaction.status, "admin_review_status": prior.redemption_status}

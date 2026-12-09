@@ -25,10 +25,7 @@ class OneVoucherError(Exception):
 
 
 def _fingerprint_voucher_pin(pin: str) -> str:
-    secret = (
-        getattr(settings, "onevoucher_pin_fingerprint_key", "")
-        or getattr(settings, "payment_encryption_key", "")
-    )
+    secret = getattr(settings, "onevoucher_pin_fingerprint_key", "")
     if not secret:
         raise OneVoucherError("Configure ONEVOUCHER_PIN_FINGERPRINT_KEY before accepting voucher PINs.")
     return hmac.new(secret.encode(), pin.encode(), hashlib.sha256).hexdigest()

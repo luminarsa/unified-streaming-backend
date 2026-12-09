@@ -10,7 +10,7 @@ verification. Lumina does not claim to have independently validated a voucher.
 2. The customer submits a 16-digit voucher PIN.
 3. Lumina encrypts the PIN immediately using Fernet and stores only ciphertext.
    A keyed HMAC fingerprint is stored separately for duplicate-PIN detection.
-4. Lumina immediately marks the payment transaction completed and activates
+4. Lumina marks the payment transaction as processing and activates
    the subscription for one calendar month. The voucher is flagged pending
    administrator verification.
 5. An authorised administrator retrieves the decrypted PIN through the
@@ -94,7 +94,7 @@ The amount comes from the plan's existing `price_minor` field; 6999 is R69.99.
 ```
 
 A validly formatted PIN is accepted and encrypted; this is not an automatic
-voucher validity check. The subscription activates immediately and the API
+voucher validity check. The subscription activates immediately while the payment transaction remains in processing pending admin review. The API
 returns `voucher_entry_id` for traceability.
 
 ### 3. Check status

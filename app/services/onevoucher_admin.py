@@ -152,22 +152,12 @@ def reverse_onevoucher_strike(db: Session, auth_context: dict, entry_uuid: UUID,
         raise HTTPException(status_code=409, detail="This voucher strike has already been reversed.")
     account = db.query(Account).filter(Account.id == voucher.account_id).with_for_update().first()
     subscription = db.query(Subscription).filter(Subscription.id == voucher.subscription_id).with_for_update().first()
-    transaction = db.query(PaymentTransaction).filter(PaymentTransaction.id == voucher.payment_transaction_id).with_for_update().first()
     if not account:
         raise HTTPException(status_code=404, detail="Customer account not found.")
 
     account.onevoucher_strikes = max(0, account.onevoucher_strikes - 1)
     voucher.strike_reversed = True
     voucher.admin_notes = ((voucher.admin_notes or "") + "\nStrike reversed: " + reason.strip())[:2000]
-    if subscription and subscription.status == "cancelled" and voucher.redemption_status == "invalidated":
-        # Reversal restores access only if the original subscription period has not expired.
-        if subscription.current_period_end and subscription.current_period_end > _now():
-            subscription.status = "active"
-            subscription.cancelled_at = None
-            if transaction:
-                transaction.status = "completed"
-                transaction.failure_code = None
-                transaction.failure_message = None
     _audit(db, admin.id, "onevoucher.strike_reversed", {
         "entry_uuid": str(voucher.entry_uuid), "account_id": str(account.id),
         "reason": reason.strip()[:1000], "remaining_strikes": account.onevoucher_strikes,
@@ -178,7 +168,7 @@ def reverse_onevoucher_strike(db: Session, auth_context: dict, entry_uuid: UUID,
         "account_id": str(account.id), "account_strikes": account.onevoucher_strikes,
         "account_status": account.status,
         "subscription_status": subscription.status if subscription else None,
-        "note": "Strike reversed. If the account was terminated, use the reinstatement endpoint to restore access.",
+        "note": "Strike reversed. A cancelled subscription is not automatically restored; the customer must submit a corrected voucher through a new checkout. If the account was terminated, use the reinstatement endpoint to restore account access.",
     }
 
 

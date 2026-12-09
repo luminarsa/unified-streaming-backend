@@ -24,7 +24,7 @@ verification. Lumina does not claim to have independently validated a voucher.
    explicitly sets `reset_strikes: true`.
 
 Strikes apply across the customer's entire account, not to a single checkout.
-A reversed strike is removed from the account-wide active strike count.
+A reversed strike is removed from the account-wide active strike count. Reversing a strike does not automatically reactivate a cancelled subscription; the customer must submit a corrected voucher through a new checkout.
 Customer login and existing API sessions are blocked while account status is
 `terminated`.
 
@@ -129,7 +129,7 @@ Invalidate body:
 {"valid": false, "notes": "Voucher was rejected by the merchant portal."}
 ```
 
-Reverse strike body:
+Reverse strike body (the customer must create a new checkout for a corrected voucher):
 
 ```json
 {"reason": "Customer provided evidence that the PIN was mistyped during submission."}

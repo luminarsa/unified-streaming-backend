@@ -1,0 +1,252 @@
+import calendar
+import hashlib
+import hmac
+import re
+
+from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
+from uuid import UUID
+
+from cryptography.fernet import Fernet, InvalidToken
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.models.commercial import Plan, Subscription
+from app.models.identity import Account
+from app.models.onevoucher_payment import OneVoucherPayment
+from app.models.payment_transaction import PaymentTransaction
+
+CENT = Decimal("0.01")
+
+
+class OneVoucherError(Exception):
+    """Raised when a 1Voucher checkout or voucher submission cannot proceed."""
+
+
+def _fingerprint_voucher_pin(pin: str) -> str:
+    secret = getattr(settings, "onevoucher_pin_fingerprint_key", "")
+    if not secret:
+        raise OneVoucherError("Configure ONEVOUCHER_PIN_FINGERPRINT_KEY before accepting voucher PINs.")
+    return hmac.new(secret.encode(), pin.encode(), hashlib.sha256).hexdigest()
+
+
+def _fernet() -> Fernet:
+    key = getattr(settings, "onevoucher_pin_encryption_key", "")
+    if not key:
+        raise OneVoucherError("ONEVOUCHER_PIN_ENCRYPTION_KEY is not configured.")
+    try:
+        return Fernet(key.encode("ascii"))
+    except (ValueError, TypeError, UnicodeEncodeError) as exc:
+        raise OneVoucherError("ONEVOUCHER_PIN_ENCRYPTION_KEY must be a valid Fernet key.") from exc
+
+
+def _encrypt_voucher_pin(pin: str) -> str:
+    return _fernet().encrypt(pin.encode("ascii")).decode("ascii")
+
+
+def _decrypt_voucher_pin(ciphertext: str) -> str:
+    try:
+        return _fernet().decrypt(ciphertext.encode("ascii")).decode("ascii")
+    except (InvalidToken, ValueError, UnicodeDecodeError, AttributeError) as exc:
+        raise OneVoucherError("Voucher PIN cannot be decrypted. Check the configured encryption key.") from exc
+
+
+def _add_one_month(value: datetime) -> datetime:
+    year, month = value.year, value.month + 1
+    if month > 12:
+        year, month = year + 1, 1
+    return value.replace(year=year, month=month, day=min(value.day, calendar.monthrange(year, month)[1]))
+
+
+def _plan_amount_zar(plan: Plan) -> Decimal:
+    try:
+        amount = (Decimal(str(plan.price_minor)) / Decimal("100")).quantize(CENT, rounding=ROUND_HALF_UP)
+    except Exception as exc:
+        raise OneVoucherError("The selected plan has an invalid ZAR price.") from exc
+    if not amount.is_finite() or amount <= 0:
+        raise OneVoucherError("The selected plan price must be greater than zero.")
+    if (plan.currency or "").upper() != "ZAR":
+        raise OneVoucherError("1Voucher checkout only supports ZAR plans.")
+    if (plan.billing_interval or "").lower() != "monthly":
+        raise OneVoucherError("1Voucher checkout currently supports monthly plans only.")
+    return amount
+
+
+def create_onevoucher_checkout(db: Session, account_id: UUID, plan_id: UUID, idempotency_key: str) -> dict:
+    if not idempotency_key:
+        raise OneVoucherError("An idempotency key is required.")
+    try:
+        existing = db.query(PaymentTransaction).filter(
+            PaymentTransaction.account_id == account_id,
+            PaymentTransaction.provider == "onevoucher",
+            PaymentTransaction.idempotency_key == idempotency_key,
+        ).first()
+        if existing:
+            if existing.status in ("pending", "processing", "completed"):
+                return {
+                    "success": True, "message": "Existing 1Voucher checkout returned.",
+                    "account_id": str(existing.account_id),
+                    "subscription_id": str(existing.subscription_id),
+                    "transaction_id": str(existing.id), "amount": str(existing.amount),
+                    "currency": existing.currency, "payment_status": existing.status,
+                    "voucher_entry_required": existing.status == "pending",
+                }
+            raise OneVoucherError("This idempotency key has already been used. Use a new key.")
+
+        account = db.query(Account).filter(Account.id == account_id).with_for_update().first()
+        if not account or account.status != "active":
+            raise OneVoucherError("The account is not active.")
+        plan = db.query(Plan).filter(Plan.id == plan_id).first()
+        if not plan or not plan.is_active:
+            raise OneVoucherError("The selected plan was not found or is inactive.")
+        amount = _plan_amount_zar(plan)
+
+        existing_subscription = db.query(Subscription).filter(
+            Subscription.account_id == account_id,
+            Subscription.status.in_(["pending", "active"]),
+        ).order_by(Subscription.created_at.desc()).first()
+        if existing_subscription:
+            raise OneVoucherError("This account already has a pending or active subscription. Resolve it before starting another checkout.")
+
+        subscription = Subscription(
+            account_id=account.id, plan_id=plan.id, status="pending",
+            provider="onevoucher", cancel_at_period_end=False,
+        )
+        db.add(subscription)
+        db.flush()
+        transaction = PaymentTransaction(
+            account_id=account.id, subscription_id=subscription.id,
+            transaction_type="initial", provider="onevoucher", amount=amount,
+            gross_amount=amount, discount_amount=Decimal("0.00"),
+            currency="ZAR", status="pending", idempotency_key=idempotency_key,
+        )
+        db.add(transaction)
+        db.commit()
+        db.refresh(subscription)
+        db.refresh(transaction)
+        return {
+            "success": True, "message": "Checkout created. Submit the 16-digit voucher PIN to activate your subscription.",
+            "account_id": str(account.id), "subscription_id": str(subscription.id),
+            "transaction_id": str(transaction.id), "amount": str(amount),
+            "currency": "ZAR", "payment_status": "pending",
+            "voucher_entry_required": True, "provider_mode": "manual_admin_verification",
+        }
+    except IntegrityError as exc:
+        db.rollback()
+        raise OneVoucherError("A checkout with this idempotency key already exists. Retry with a new key.") from exc
+    except Exception:
+        db.rollback()
+        raise
+
+
+def redeem_onevoucher(db: Session, account_id: UUID, transaction_id: UUID, pin: str) -> dict:
+    """Accept voucher, activate subscription immediately, and queue PIN for admin verification."""
+    if not re.fullmatch(r"\d{16}", pin or ""):
+        raise OneVoucherError("The voucher PIN must contain exactly 16 digits.")
+    # Fail closed before accepting customer data unless both cryptographic keys exist.
+    fingerprint = _fingerprint_voucher_pin(pin)
+    encrypted_pin = _encrypt_voucher_pin(pin)
+    try:
+        account = db.query(Account).filter(Account.id == account_id).with_for_update().first()
+        if not account or account.status != "active":
+            raise OneVoucherError("The account is not active.")
+        transaction = db.query(PaymentTransaction).filter(
+            PaymentTransaction.id == transaction_id,
+            PaymentTransaction.account_id == account_id,
+        ).with_for_update().first()
+        if not transaction or transaction.provider != "onevoucher":
+            raise OneVoucherError("The 1Voucher checkout transaction was not found.")
+        if transaction.status in ("processing", "completed"):
+            prior = db.query(OneVoucherPayment).filter(
+                OneVoucherPayment.payment_transaction_id == transaction.id
+            ).first()
+            if prior:
+                message = (
+                    "Voucher has already been approved."
+                    if prior.redemption_status == "successful"
+                    else "Voucher was already submitted and is awaiting administrator verification."
+                    if prior.redemption_status == "pending"
+                    else "This voucher submission has already been reviewed."
+                )
+                return {"success": True, "message": message,
+                        "account_id": str(account_id), "subscription_id": str(transaction.subscription_id),
+                        "transaction_id": str(transaction.id), "voucher_entry_id": str(prior.entry_uuid),
+                        "payment_status": transaction.status, "admin_review_status": prior.redemption_status}
+            raise OneVoucherError("This checkout has already been completed.")
+        if transaction.status != "pending":
+            raise OneVoucherError("This checkout is no longer awaiting voucher submission.")
+
+        subscription = db.query(Subscription).filter(
+            Subscription.id == transaction.subscription_id
+        ).with_for_update().first()
+        if not subscription or subscription.account_id != account_id or subscription.status != "pending":
+            raise OneVoucherError("The associated subscription is not awaiting payment.")
+        if db.query(OneVoucherPayment).filter(OneVoucherPayment.voucher_id == fingerprint).first():
+            raise OneVoucherError("This voucher PIN has already been submitted.")
+
+        now = datetime.now(timezone.utc)
+        period_end = _add_one_month(now)
+        attempt = OneVoucherPayment(
+            account_id=account_id, subscription_id=subscription.id, plan_id=subscription.plan_id,
+            payment_transaction_id=transaction.id, voucher_id=fingerprint,
+            voucher_pin_encrypted=encrypted_pin, redemption_state="unredeemed",
+            redemption_status="pending", currency="ZAR",
+        )
+        db.add(attempt)
+
+        # Provisional activation is immediate. Admin review can later invalidate it.
+        transaction.status = "processing"
+        transaction.billing_period_start = now
+        transaction.billing_period_end = period_end
+        subscription.status = "active"
+        subscription.provider = "onevoucher"
+        subscription.current_period_start = now
+        subscription.current_period_end = period_end
+        subscription.next_billing_at = period_end
+        subscription.grace_period_ends_at = None
+
+        db.commit()
+        db.refresh(attempt)
+        return {
+            "success": True,
+            "message": "Voucher submitted. Subscription activated immediately and is awaiting administrator verification.",
+            "account_id": str(account_id), "subscription_id": str(subscription.id),
+            "transaction_id": str(transaction.id), "voucher_entry_id": str(attempt.entry_uuid),
+            "payment_status": "processing", "subscription_status": "active",
+            "admin_review_status": "pending", "amount": str(transaction.amount), "currency": "ZAR",
+            "current_period_start": now.isoformat(), "current_period_end": period_end.isoformat(),
+        }
+    except IntegrityError as exc:
+        db.rollback()
+        raise OneVoucherError("This voucher has already been submitted or a database conflict occurred.") from exc
+    except Exception:
+        db.rollback()
+        raise
+
+
+def get_onevoucher_transaction_status(db: Session, account_id: UUID, transaction_id: UUID) -> dict:
+    transaction = db.query(PaymentTransaction).filter(
+        PaymentTransaction.id == transaction_id,
+        PaymentTransaction.account_id == account_id,
+        PaymentTransaction.provider == "onevoucher",
+    ).first()
+    if not transaction:
+        raise OneVoucherError("1Voucher transaction not found.")
+    attempts = db.query(OneVoucherPayment).filter(
+        OneVoucherPayment.payment_transaction_id == transaction.id
+    ).order_by(OneVoucherPayment.created_at.asc()).all()
+    account = db.get(Account, account_id)
+    return {
+        "account_id": str(transaction.account_id), "account_strikes": account.onevoucher_strikes if account else 0,
+        "account_status": account.status if account else None,
+        "transaction_id": str(transaction.id), "subscription_id": str(transaction.subscription_id),
+        "payment_status": transaction.status, "amount": str(transaction.amount), "currency": transaction.currency,
+        "voucher_attempts": [{
+            "entry_uuid": str(item.entry_uuid), "redemption_state": item.redemption_state,
+            "redemption_status": item.redemption_status, "admin_reviewed": item.admin_reviewed,
+            "strike_applied": item.strike_applied, "strike_reversed": item.strike_reversed,
+            "failure_code": item.failure_code, "created_at": item.created_at.isoformat() if item.created_at else None,
+            "updated_at": item.updated_at.isoformat() if item.updated_at else None,
+        } for item in attempts],
+    }

@@ -82,6 +82,9 @@ jobs:
           CREATE TABLE payment_transactions (
               id UUID PRIMARY KEY
           );
+          CREATE TABLE plans (
+              id UUID PRIMARY KEY
+          );
           """
 
           migration = Path("database/sql/creator_program.sql").read_text(encoding="utf-8")
@@ -89,18 +92,21 @@ jobs:
               "database/sql/creator_application_marketing_channels.sql"
           ).read_text(encoding="utf-8")
           admin_migration = Path("database/sql/administration_auth.sql").read_text(encoding="utf-8")
+          onevoucher_migration = Path("database/sql/onevoucher_payments.sql").read_text(encoding="utf-8")
 
           with connection.cursor() as cursor:
               cursor.execute(baseline_sql)
               cursor.execute(migration, prepare=False)
               cursor.execute(marketing_migration, prepare=False)
               cursor.execute(admin_migration, prepare=False)
+              cursor.execute(onevoucher_migration, prepare=False)
               connection.commit()
 
               # All migrations must be safe to rerun without duplicate objects.
               cursor.execute(migration, prepare=False)
               cursor.execute(marketing_migration, prepare=False)
               cursor.execute(admin_migration, prepare=False)
+              cursor.execute(onevoucher_migration, prepare=False)
               connection.commit()
 
               cursor.execute(
@@ -123,7 +129,8 @@ jobs:
                       'creator_application_marketing_channels',
                       'admin_accounts',
                       'admin_sessions',
-                      'admin_audit_logs'
+                      'admin_audit_logs',
+                      'onevoucher_payments'
                     )
                   """
               )
@@ -145,7 +152,7 @@ jobs:
               }
               missing = expected_tables - creator_tables
               assert not missing, f"Missing creator/admin tables: {sorted(missing)}"
-              assert {"admin_accounts", "admin_sessions", "admin_audit_logs"} <= creator_tables
+              assert {"admin_accounts", "admin_sessions", "admin_audit_logs", "onevoucher_payments"} <= creator_tables
 
               cursor.execute(
                   """
@@ -207,7 +214,8 @@ jobs:
               "database/sql/creator_application_marketing_channels.sql"
           ).read_text(encoding="utf-8")
           admin_migration = Path("database/sql/administration_auth.sql").read_text(encoding="utf-8")
-          statements = parse_sql(migration) + parse_sql(marketing_migration) + parse_sql(admin_migration)
+          onevoucher_migration = Path("database/sql/onevoucher_payments.sql").read_text(encoding="utf-8")
+          statements = parse_sql(migration) + parse_sql(marketing_migration) + parse_sql(admin_migration) + parse_sql(onevoucher_migration)
           assert statements, "Creator programme migrations contain no SQL statements."
           print(f"PostgreSQL parser accepted {len(statements)} statements.")
           PY

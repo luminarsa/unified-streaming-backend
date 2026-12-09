@@ -50,6 +50,13 @@ class Settings(BaseSettings):
     card2crypto_merchant_wallet: str = ""
     public_backend_url: str = ""
 
+    # 1Voucher: disabled by default. Use mock only for non-production testing.
+    # Flash mode remains fail-closed until Flash issues Lumina credentials/docs.
+    onevoucher_mode: str = "disabled"
+    onevoucher_pin_fingerprint_key: str = ""
+    # Fernet URL-safe base64 32-byte key. Keep private and stable.
+    onevoucher_pin_encryption_key: str = ""
+
     model_config = SettingsConfigDict(
         env_file=".env",
         extra="ignore",

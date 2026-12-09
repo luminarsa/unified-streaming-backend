@@ -250,30 +250,7 @@ def request_subscription(
                 ),
             )
 
-        if subscription_has_access(existing):
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "You already have an active subscription. "
-                    "Use the plan-change process to switch plans."
-                ),
-            )
-
-        # An active subscription with a future cancellation date
-        # remains usable until that period ends.
-        if (
-            existing.status == "active"
-            and existing.cancel_at_period_end
-            and existing.current_period_end is not None
-            and existing.current_period_end > now
-        ):
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "Your current subscription remains active until "
-                    "the end of its billing period."
-                ),
-            )
+        # Existing active subscriptions are allowed; a paid new period is queued after them.
 
     subscription = Subscription(
         account_id=account_id,

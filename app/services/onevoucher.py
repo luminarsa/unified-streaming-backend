@@ -51,7 +51,7 @@ def _encrypt_voucher_pin(pin: str) -> str:
 def _decrypt_voucher_pin(ciphertext: str) -> str:
     try:
         return _fernet().decrypt(ciphertext.encode("ascii")).decode("ascii")
-    except (InvalidToken, ValueError, UnicodeDecodeError) as exc:
+    except (InvalidToken, ValueError, UnicodeDecodeError, AttributeError) as exc:
         raise OneVoucherError("Voucher PIN cannot be decrypted. Check the configured encryption key.") from exc
 
 

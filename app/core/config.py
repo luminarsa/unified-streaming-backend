@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     # 1Voucher: disabled by default. Use mock only for non-production testing.
     # Flash mode remains fail-closed until Flash issues Lumina credentials/docs.
     onevoucher_mode: str = "disabled"
+    onevoucher_pin_fingerprint_key: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",

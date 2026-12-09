@@ -19,12 +19,14 @@ class OneVoucherFoundationTests(unittest.TestCase):
         self.settings = settings
         self.old_fingerprint_key = settings.onevoucher_pin_fingerprint_key
         self.old_encryption_key = settings.onevoucher_pin_encryption_key
+        self.old_payment_encryption_key = settings.payment_encryption_key
         settings.onevoucher_pin_fingerprint_key = "unit-test-fingerprint-secret"
         settings.onevoucher_pin_encryption_key = Fernet.generate_key().decode("ascii")
 
     def tearDown(self):
         self.settings.onevoucher_pin_fingerprint_key = self.old_fingerprint_key
         self.settings.onevoucher_pin_encryption_key = self.old_encryption_key
+        self.settings.payment_encryption_key = self.old_payment_encryption_key
 
     def test_plan_price_converts_minor_units_to_zar(self):
         plan = SimpleNamespace(price_minor=Decimal("6999"), currency="ZAR", billing_interval="Monthly")

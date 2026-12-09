@@ -119,7 +119,12 @@ def create_onevoucher_checkout(
                 "This idempotency key has already been used. Use a new key."
             )
 
-        account = (\n            db.query(Account)\n            .filter(Account.id == account_id)\n            .with_for_update()\n            .first()\n        )
+        account = (
+            db.query(Account)
+            .filter(Account.id == account_id)
+            .with_for_update()
+            .first()
+        )
         if not account:
             raise OneVoucherError("Account not found.")
         if getattr(account, "status", "active") != "active":

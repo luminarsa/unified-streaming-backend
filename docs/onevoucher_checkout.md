@@ -158,3 +158,11 @@ When Lumina obtains merchant onboarding, credentials and current Flash API
 documentation, replace the manual verification step with a real provider
 adapter. Until then, do not describe the manual workflow as live Flash
 redemption. Never put merchant credentials or customer PINs in GitHub or chat.
+
+## Stacked monthly subscriptions
+
+Customers may purchase another subscription while a paid subscription is active. Once the new payment succeeds (or a 1Voucher PIN is submitted), Lumina schedules the new subscription immediately after the latest active paid subscription period for that account. The next subscription is recorded as active but its future `current_period_start` prevents it from granting access early.
+
+Billing periods use calendar-month arithmetic and preserve the time of day. For example, a period beginning on 1 December ends on 1 January; a period beginning on 1 February ends on 1 March (28 days in a non-leap year, 29 in a leap year). A 31 January start clamps to 28/29 February. Periods use an exclusive end boundary: the next subscription starts exactly when the previous one ends, avoiding overlap and an access gap.
+
+The queued-period calculation is shared by 1Voucher, Card2Crypto and PayPal payment activation. A new pending subscription checkout is still blocked when another checkout is already pending, to avoid multiple unresolved unpaid checkouts.

@@ -7,6 +7,7 @@ from app.services.onevoucher import (
     OneVoucherError,
     _plan_amount_zar,
     _redeem_with_configured_provider,
+    _fingerprint_voucher_pin,
 )
 
 
@@ -16,10 +17,12 @@ class OneVoucherFoundationTests(unittest.TestCase):
         self.settings = settings
         self.old_mode = settings.onevoucher_mode
         self.old_environment = settings.environment
+        self.old_fingerprint_key = settings.onevoucher_pin_fingerprint_key
 
     def tearDown(self):
         self.settings.onevoucher_mode = self.old_mode
         self.settings.environment = self.old_environment
+        self.settings.onevoucher_pin_fingerprint_key = self.old_fingerprint_key
 
     def test_plan_price_converts_minor_units_to_zar(self):
         plan = SimpleNamespace(price_minor=Decimal("6999"), currency="ZAR", billing_interval="Monthly")
@@ -45,6 +48,15 @@ class OneVoucherFoundationTests(unittest.TestCase):
         self.settings.environment = "production"
         with self.assertRaises(OneVoucherError):
             _redeem_with_configured_provider(MOCK_TEST_PIN, Decimal("69.99"))
+
+    def test_pin_fingerprint_uses_a_keyed_one_way_digest(self):
+        self.settings.onevoucher_pin_fingerprint_key = "test-only-secret-key"
+        first = _fingerprint_voucher_pin(MOCK_TEST_PIN)
+        second = _fingerprint_voucher_pin(MOCK_TEST_PIN)
+        other = _fingerprint_voucher_pin("1111222233334445")
+        self.assertEqual(first, second)
+        self.assertNotEqual(first, other)
+        self.assertNotEqual(first, MOCK_TEST_PIN)
 
     def test_disabled_provider_fails_closed(self):
         self.settings.onevoucher_mode = "disabled"

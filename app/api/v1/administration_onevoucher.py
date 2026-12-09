@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -43,9 +43,12 @@ def admin_onevoucher_queue(
 @router.get("/vouchers/{entry_uuid}/pin")
 def admin_reveal_onevoucher_pin(
     entry_uuid: UUID,
+    response: Response,
     auth_context: dict = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+    response.headers["Pragma"] = "no-cache"
     return reveal_onevoucher_pin(db, auth_context, entry_uuid)
 
 

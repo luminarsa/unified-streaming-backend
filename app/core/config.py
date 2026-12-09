@@ -54,6 +54,8 @@ class Settings(BaseSettings):
     # Flash mode remains fail-closed until Flash issues Lumina credentials/docs.
     onevoucher_mode: str = "disabled"
     onevoucher_pin_fingerprint_key: str = ""
+    # Fernet URL-safe base64 32-byte key. Keep private and stable.
+    onevoucher_pin_encryption_key: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",

@@ -20,10 +20,11 @@ database as the backend. It is safe to rerun.
 
 ## Non-production end-to-end simulation
 
-Set this environment variable only in a local/test deployment:
+Set these environment variables only in a local/test deployment. The fingerprint secret must be a long random secret; alternatively, the existing PAYMENT_ENCRYPTION_KEY is used as a fallback:
 
 ```env
 ONEVOUCHER_MODE=mock
+ONEVOUCHER_PIN_FINGERPRINT_KEY=replace-with-a-long-random-secret
 ENVIRONMENT=development
 ```
 

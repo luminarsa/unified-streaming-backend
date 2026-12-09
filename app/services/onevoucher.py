@@ -16,7 +16,6 @@ from app.models.commercial import Plan, Subscription
 from app.models.identity import Account
 from app.models.onevoucher_payment import OneVoucherPayment
 from app.models.payment_transaction import PaymentTransaction
-from app.services.payment_security import fingerprint_payment_token
 from app.services.creator_program import (
     accrue_creator_commission,
     defer_creator_benefit_for_paid_subscription,

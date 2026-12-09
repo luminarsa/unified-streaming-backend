@@ -18,6 +18,7 @@ class OneVoucherFoundationTests(unittest.TestCase):
         self.old_mode = settings.onevoucher_mode
         self.old_environment = settings.environment
         self.old_fingerprint_key = settings.onevoucher_pin_fingerprint_key
+        settings.onevoucher_pin_fingerprint_key = "unit-test-fingerprint-secret"
 
     def tearDown(self):
         self.settings.onevoucher_mode = self.old_mode

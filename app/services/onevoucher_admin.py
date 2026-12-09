@@ -41,7 +41,8 @@ def list_onevoucher_admin_queue(db: Session, auth_context: dict, limit: int = 50
     ).join(
         PaymentTransaction, PaymentTransaction.id == OneVoucherPayment.payment_transaction_id
     ).filter(
-        OneVoucherPayment.admin_reviewed.is_(False)
+        OneVoucherPayment.admin_reviewed.is_(False),
+        OneVoucherPayment.voucher_pin_encrypted.isnot(None),
     ).order_by(OneVoucherPayment.created_at.asc()).limit(limit).all()
     return {
         "success": True,

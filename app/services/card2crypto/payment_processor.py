@@ -13,6 +13,7 @@ from app.models.commercial import (
     Subscription,
 )
 from app.models.payment_transaction import PaymentTransaction
+from app.services.subscription_periods import calculate_queued_subscription_period
 from app.services.creator_program import (
     accrue_creator_commission,
     defer_creator_benefit_for_paid_subscription,
@@ -232,8 +233,13 @@ def process_card2crypto_payment(
 
         now = datetime.now(timezone.utc)
 
-        period_start = now
-        period_end = add_one_month(now)
+        period_start, period_end = calculate_queued_subscription_period(
+            db=db,
+            account_id=transaction.account_id,
+            subscription_id=subscription.id,
+            requested_start=now,
+            billing_interval="monthly",
+        )
 
         # --------------------------------------------------
         # 8. Complete the Card2Crypto payment record.

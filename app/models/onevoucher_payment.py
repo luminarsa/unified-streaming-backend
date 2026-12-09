@@ -40,7 +40,7 @@ class OneVoucherPayment(Base):
 
     subscription_id = Column(
         UUID(as_uuid=True),
-        ForeignKey("subscriptions.id", ondelete="RESTRICT"),
+        ForeignKey("subscriptions.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
@@ -54,7 +54,7 @@ class OneVoucherPayment(Base):
 
     payment_transaction_id = Column(
         UUID(as_uuid=True),
-        ForeignKey("payment_transactions.id", ondelete="RESTRICT"),
+        ForeignKey("payment_transactions.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )

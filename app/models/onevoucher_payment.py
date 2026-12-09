@@ -20,7 +20,7 @@ class OneVoucherPayment(Base):
     One row per submitted 1Voucher PIN attempt.
 
     The raw 16-digit PIN is never stored. voucher_id contains its
-    SHA-256 fingerprint for duplicate-redemption protection.
+    keyed HMAC-SHA-256 fingerprint for duplicate-redemption protection.
     """
 
     __tablename__ = "onevoucher_payments"
@@ -59,8 +59,8 @@ class OneVoucherPayment(Base):
         index=True,
     )
 
-    # SHA-256 fingerprint of the submitted PIN; never the PIN itself.
-    voucher_id = Column(String(64), nullable=False, unique=True, index=True)
+    # Keyed HMAC-SHA-256 fingerprint of the submitted PIN; never the PIN itself.
+    voucher_id = Column(String(64), nullable=False, unique=True)
 
     redemption_state = Column(
         String(20),

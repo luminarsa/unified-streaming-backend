@@ -19,7 +19,7 @@ class OneVoucherPayment(Base):
 
     # HMAC fingerprint supports duplicate detection; Fernet ciphertext is reversible only with the secret key.
     voucher_id = Column(String(64), nullable=False, unique=True)
-    voucher_pin_encrypted = Column(Text, nullable=False)
+    voucher_pin_encrypted = Column(Text, nullable=True)
 
     redemption_state = Column(String(20), nullable=False, default="unredeemed", server_default="unredeemed")
     redemption_status = Column(String(30), nullable=False, default="pending", server_default="pending")

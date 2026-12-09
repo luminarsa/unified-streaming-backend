@@ -96,6 +96,9 @@ def review_onevoucher(db: Session, auth_context: dict, entry_uuid: UUID, valid: 
     if valid:
         voucher.redemption_status = "successful"
         voucher.redemption_state = "redeemed"
+        transaction.status = "completed"
+        transaction.provider_payment_date = now
+        transaction.completed_at = now
         voucher.failure_code = None
         voucher.failure_message = None
         defer_creator_benefit_for_paid_subscription(db, transaction.account_id, subscription)

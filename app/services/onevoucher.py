@@ -1,4 +1,6 @@
 import calendar
+import hashlib
+import hmac
 import logging
 import re
 
@@ -28,6 +30,30 @@ MOCK_TEST_PIN = "1111222233334444"
 
 class OneVoucherError(Exception):
     """Raised when a 1Voucher checkout or redemption cannot proceed."""
+
+
+def _fingerprint_voucher_pin(pin: str) -> str:
+    """
+    Create a keyed fingerprint for a low-entropy numeric PIN.
+
+    Plain SHA-256 is not appropriate for a 16-digit PIN because a leaked
+    database could be brute-forced offline. Use a dedicated secret pepper,
+    falling back to the existing high-entropy payment encryption setting.
+    """
+    secret = (
+        getattr(settings, "onevoucher_pin_fingerprint_key", "")
+        or getattr(settings, "payment_encryption_key", "")
+    )
+    if not secret:
+        raise OneVoucherError(
+            "Configure ONEVOUCHER_PIN_FINGERPRINT_KEY (or PAYMENT_ENCRYPTION_KEY) "
+            "before accepting voucher PINs."
+        )
+    return hmac.new(
+        secret.encode("utf-8"),
+        pin.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
 
 
 def _add_one_month(value: datetime) -> datetime:
@@ -201,7 +227,7 @@ def _redeem_with_configured_provider(pin: str, expected_amount: Decimal) -> dict
 
         return {
             "successful": True,
-            "provider_transaction_id": "MOCK-" + fingerprint_payment_token(pin)[:24],
+            "provider_transaction_id": "MOCK-" + _fingerprint_voucher_pin(pin)[:24],
             "amount": expected_amount,
             "failure_code": None,
             "failure_message": None,
@@ -241,7 +267,7 @@ def redeem_onevoucher(
     ):
         raise OneVoucherError("The 1Voucher mock provider is disabled in production.")
 
-    fingerprint = fingerprint_payment_token(pin)
+    fingerprint = _fingerprint_voucher_pin(pin)
 
     try:
         transaction = (

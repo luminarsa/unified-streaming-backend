@@ -83,7 +83,7 @@ def create_onevoucher_checkout(db: Session, account_id: UUID, plan_id: UUID, ide
             PaymentTransaction.idempotency_key == idempotency_key,
         ).first()
         if existing:
-            if existing.status in ("pending", "completed"):
+            if existing.status in ("pending", "processing", "completed"):
                 return {
                     "success": True, "message": "Existing 1Voucher checkout returned.",
                     "account_id": str(existing.account_id),
@@ -157,7 +157,7 @@ def redeem_onevoucher(db: Session, account_id: UUID, transaction_id: UUID, pin: 
         ).with_for_update().first()
         if not transaction or transaction.provider != "onevoucher":
             raise OneVoucherError("The 1Voucher checkout transaction was not found.")
-        if transaction.status == "completed":
+        if transaction.status in ("processing", "completed"):
             prior = db.query(OneVoucherPayment).filter(
                 OneVoucherPayment.payment_transaction_id == transaction.id
             ).first()
@@ -165,7 +165,7 @@ def redeem_onevoucher(db: Session, account_id: UUID, transaction_id: UUID, pin: 
                 return {"success": True, "message": "Voucher already submitted; subscription is active pending admin verification.",
                         "account_id": str(account_id), "subscription_id": str(transaction.subscription_id),
                         "transaction_id": str(transaction.id), "voucher_entry_id": str(prior.entry_uuid),
-                        "payment_status": "completed", "admin_review_status": prior.redemption_status}
+                        "payment_status": transaction.status, "admin_review_status": prior.redemption_status}
             raise OneVoucherError("This checkout has already been completed.")
         if transaction.status != "pending":
             raise OneVoucherError("This checkout is no longer awaiting voucher submission.")
@@ -189,9 +189,7 @@ def redeem_onevoucher(db: Session, account_id: UUID, transaction_id: UUID, pin: 
         db.add(attempt)
 
         # Provisional activation is immediate. Admin review can later invalidate it.
-        transaction.status = "completed"
-        transaction.provider_payment_date = now
-        transaction.completed_at = now
+        transaction.status = "processing"
         transaction.billing_period_start = now
         transaction.billing_period_end = period_end
         subscription.status = "active"
@@ -208,7 +206,7 @@ def redeem_onevoucher(db: Session, account_id: UUID, transaction_id: UUID, pin: 
             "message": "Voucher submitted. Subscription activated immediately and is awaiting administrator verification.",
             "account_id": str(account_id), "subscription_id": str(subscription.id),
             "transaction_id": str(transaction.id), "voucher_entry_id": str(attempt.entry_uuid),
-            "payment_status": "completed", "subscription_status": "active",
+            "payment_status": "processing", "subscription_status": "active",
             "admin_review_status": "pending", "amount": str(transaction.amount), "currency": "ZAR",
             "current_period_start": now.isoformat(), "current_period_end": period_end.isoformat(),
         }

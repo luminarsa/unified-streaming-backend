@@ -8,13 +8,13 @@ CREATE TABLE IF NOT EXISTS onevoucher_payments (
         REFERENCES accounts(id) ON DELETE CASCADE,
 
     subscription_id UUID NOT NULL
-        REFERENCES subscriptions(id) ON DELETE RESTRICT,
+        REFERENCES subscriptions(id) ON DELETE CASCADE,
 
     plan_id UUID NOT NULL
         REFERENCES plans(id) ON DELETE RESTRICT,
 
     payment_transaction_id UUID NOT NULL
-        REFERENCES payment_transactions(id) ON DELETE RESTRICT,
+        REFERENCES payment_transactions(id) ON DELETE CASCADE,
 
     -- SHA-256 fingerprint of the PIN. The raw 16-digit PIN is never stored.
     voucher_id VARCHAR(64) NOT NULL UNIQUE,

@@ -39,8 +39,8 @@ class OneVoucherFoundationTests(unittest.TestCase):
         self.assertEqual(_plan_display_price(plan), Decimal("69.99"))
         self.assertEqual(plan.paypal_price, Decimal("8.50"))
 
-    def test_onevoucher_checkout_amount_keeps_existing_minor_unit_conversion(self):
-        plan = SimpleNamespace(price_minor=Decimal("6999"), currency="ZAR", billing_interval="Monthly")
+    def test_onevoucher_checkout_amount_uses_1000_divisor(self):
+        plan = SimpleNamespace(price_minor=Decimal("69990"), currency="ZAR", billing_interval="Monthly")
         self.assertEqual(_plan_amount_zar(plan), Decimal("69.99"))
 
     def test_pin_is_encrypted_at_rest_and_decryptable(self):

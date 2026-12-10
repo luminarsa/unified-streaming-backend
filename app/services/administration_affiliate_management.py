@@ -6,7 +6,7 @@ from sqlalchemy import String, cast, func, or_
 from sqlalchemy.orm import Session
 
 from app.models.identity import Account, Profile
-from app.models.commercial import Plan, Subscription
+from app.models.commercial import Card2CryptoPayment, Plan, Subscription
 from app.models.payment_transaction import PaymentTransaction
 from app.models.creator_program import (
     CreatorProfile,
@@ -184,10 +184,15 @@ def get_managed_affiliate_detail(
 
     revenue_rows = db.query(
         PaymentTransaction.currency,
-        func.coalesce(func.sum(PaymentTransaction.amount), 0),
+        func.coalesce(func.sum(func.coalesce(
+            Card2CryptoPayment.value_coin, PaymentTransaction.amount
+        )), 0),
     ).join(
         ReferralAttribution,
         ReferralAttribution.referred_account_id == PaymentTransaction.account_id,
+    ).outerjoin(
+        Card2CryptoPayment,
+        Card2CryptoPayment.payment_transaction_id == PaymentTransaction.id,
     ).filter(
         ReferralAttribution.creator_id == creator.id,
         PaymentTransaction.status == "completed",

@@ -198,3 +198,134 @@ def reinstate_onevoucher_account(db: Session, auth_context: dict, account_id: UU
         "account_strikes": account.onevoucher_strikes, "strikes_reset": reset_strikes,
         "message": "Account reinstated. The customer must sign in again.",
     }
+
+
+def search_onevoucher_admin_history(
+    db: Session,
+    auth_context: dict,
+    search: str | None = None,
+    status: str = "all",
+    start_date=None,
+    end_date=None,
+    page: int = 1,
+    limit: int = 25,
+) -> dict:
+    """Search reviewed OneVoucher submissions without exposing stored PIN data."""
+    from datetime import date, time, timedelta
+    from sqlalchemy import String, cast, or_
+
+    _require_privileged_admin(auth_context)
+
+    allowed_statuses = ("all", "approved", "rejected", "reversed")
+    if status not in allowed_statuses:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid status. Choose one of: {', '.join(allowed_statuses)}.",
+        )
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(status_code=422, detail="start_date cannot be later than end_date.")
+
+    query = db.query(
+        OneVoucherPayment, Account, Subscription, PaymentTransaction
+    ).join(
+        Account, Account.id == OneVoucherPayment.account_id
+    ).join(
+        Subscription, Subscription.id == OneVoucherPayment.subscription_id
+    ).join(
+        PaymentTransaction, PaymentTransaction.id == OneVoucherPayment.payment_transaction_id
+    ).filter(
+        OneVoucherPayment.admin_reviewed.is_(True),
+        OneVoucherPayment.reviewed_at.isnot(None),
+    )
+
+    if status == "approved":
+        query = query.filter(OneVoucherPayment.redemption_status == "successful")
+    elif status == "rejected":
+        query = query.filter(
+            OneVoucherPayment.redemption_status == "invalidated",
+            OneVoucherPayment.strike_reversed.is_(False),
+        )
+    elif status == "reversed":
+        query = query.filter(
+            OneVoucherPayment.redemption_status == "invalidated",
+            OneVoucherPayment.strike_reversed.is_(True),
+        )
+
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        query = query.filter(or_(
+            Account.email.ilike(term),
+            cast(Account.id, String).ilike(term),
+            cast(OneVoucherPayment.entry_uuid, String).ilike(term),
+            cast(PaymentTransaction.id, String).ilike(term),
+        ))
+
+    if start_date:
+        start_at = datetime.combine(start_date, time.min, tzinfo=timezone.utc)
+        query = query.filter(OneVoucherPayment.reviewed_at >= start_at)
+    if end_date:
+        end_exclusive = datetime.combine(
+            end_date + timedelta(days=1), time.min, tzinfo=timezone.utc
+        )
+        query = query.filter(OneVoucherPayment.reviewed_at < end_exclusive)
+
+    total = query.order_by(None).count()
+    rows = query.order_by(
+        OneVoucherPayment.reviewed_at.desc(),
+        OneVoucherPayment.created_at.desc(),
+    ).offset((page - 1) * limit).limit(limit).all()
+
+    items = []
+    for voucher, account, subscription, transaction in rows:
+        if voucher.strike_reversed:
+            history_status = "reversed"
+        elif voucher.redemption_status == "successful":
+            history_status = "approved"
+        else:
+            history_status = "rejected"
+
+        items.append({
+            "entry_uuid": str(voucher.entry_uuid),
+            "account_id": str(account.id),
+            "account_email": account.email,
+            "account_status": account.status,
+            "account_strikes": account.onevoucher_strikes,
+            "subscription_id": str(subscription.id),
+            "subscription_status": subscription.status,
+            "transaction_id": str(transaction.id),
+            "amount": str(transaction.amount),
+            "currency": transaction.currency,
+            "history_status": history_status,
+            "decision_status": (
+                "rejected" if voucher.redemption_status == "invalidated" else "approved"
+            ),
+            "redemption_status": voucher.redemption_status,
+            "redemption_state": voucher.redemption_state,
+            "strike_applied": voucher.strike_applied,
+            "strike_reversed": voucher.strike_reversed,
+            "admin_notes": voucher.admin_notes,
+            "reviewed_by_admin_id": (
+                str(voucher.reviewed_by_admin_id) if voucher.reviewed_by_admin_id else None
+            ),
+            "reviewed_at": voucher.reviewed_at.isoformat() if voucher.reviewed_at else None,
+            "created_at": voucher.created_at.isoformat() if voucher.created_at else None,
+        })
+
+    return {
+        "success": True,
+        "items": items,
+        "pagination": {
+            "page": page,
+            "limit": limit,
+            "total": total,
+            "total_pages": (total + limit - 1) // limit,
+            "has_next": page * limit < total,
+            "has_previous": page > 1,
+        },
+        "filters": {
+            "search": search,
+            "status": status,
+            "start_date": start_date.isoformat() if start_date else None,
+            "end_date": end_date.isoformat() if end_date else None,
+        },
+    }

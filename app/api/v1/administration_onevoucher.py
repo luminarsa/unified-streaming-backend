@@ -1,3 +1,4 @@
+from datetime import date
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -8,6 +9,7 @@ from app.api.v1.administration_dependencies import get_current_admin
 from app.db.session import get_db
 from app.services.onevoucher_admin import (
     list_onevoucher_admin_queue,
+    search_onevoucher_admin_history,
     reveal_onevoucher_pin,
     review_onevoucher,
     reverse_onevoucher_strike,
@@ -103,3 +105,19 @@ def admin_reinstate_onevoucher_account(
     except Exception:
         db.rollback()
         raise HTTPException(status_code=500, detail="Unable to reinstate this account.")
+
+
+@router.get("/history")
+def admin_onevoucher_history(
+    search: str | None = Query(default=None, max_length=320),
+    status: str = Query(default="all"),
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    limit: int = Query(default=25, ge=1, le=100),
+    auth_context: dict = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return search_onevoucher_admin_history(
+        db, auth_context, search, status, start_date, end_date, page, limit
+    )

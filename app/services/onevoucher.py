@@ -8,6 +8,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
 
 from cryptography.fernet import Fernet, InvalidToken
+from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -111,6 +112,10 @@ def create_onevoucher_checkout(db: Session, account_id: UUID, plan_id: UUID, ide
         pending_subscriptions = db.query(Subscription).filter(
             Subscription.account_id == account_id,
             Subscription.status == "pending",
+            or_(
+                Subscription.provider.is_(None),
+                Subscription.provider.in_(("onevoucher", "paypal", "card2crypto")),
+            ),
         ).order_by(Subscription.created_at.desc()).all()
 
         subscription = None

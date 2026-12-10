@@ -8,7 +8,6 @@ from app.api.v1.administration_dependencies import get_current_admin
 from app.db.session import get_db
 from app.schemas.administration_creators import (
     AdminAffiliateListResponse,
-    AdminApproveCreatorApplicationRequest,
     AdminCreatorApplicationItem,
     AdminCreatorApplicationListResponse,
     AdminCreatorApplicationReviewResponse,
@@ -88,14 +87,12 @@ def admin_get_creator_application(
 )
 def admin_approve_creator_application(
     application_id: UUID,
-    payload: AdminApproveCreatorApplicationRequest,
     auth_context: dict = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
     result = approve_admin_creator_application(
         db=db,
         application_id=application_id,
-        referral_code=payload.referral_code,
         admin_account_id=auth_context["admin"].id,
     )
     return {

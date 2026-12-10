@@ -125,11 +125,45 @@ def create_onevoucher_checkout(db: Session, account_id: UUID, plan_id: UUID, ide
                 PaymentTransaction.account_id == account_id,
             ).all()
 
-            unresolved_payment = any(
-                item.status in ("pending", "processing")
-                for item in linked_transactions
-            )
-            if unresolved_payment:
+            pending_payments = [
+                item for item in linked_transactions if item.status == "pending"
+            ]
+            processing_payments = [
+                item for item in linked_transactions if item.status == "processing"
+            ]
+
+            # A OneVoucher checkout has no external invoice or wallet until the
+            # PIN is submitted. It is therefore safe to reuse the same-plan
+            # checkout or cancel an abandoned one when the customer changes plan.
+            if pending_payments and all(
+                item.provider == "onevoucher" for item in pending_payments
+            ):
+                if (
+                    pending_subscription.plan_id == plan.id
+                    and len(pending_payments) == 1
+                    and pending_payments[0].currency == "ZAR"
+                    and Decimal(str(pending_payments[0].amount)) == amount
+                ):
+                    existing_transaction = pending_payments[0]
+                    return {
+                        "success": True,
+                        "message": "Existing 1Voucher checkout returned. Submit the 16-digit voucher PIN to activate your subscription.",
+                        "account_id": str(account.id),
+                        "subscription_id": str(pending_subscription.id),
+                        "transaction_id": str(existing_transaction.id),
+                        "amount": str(existing_transaction.amount),
+                        "currency": existing_transaction.currency,
+                        "payment_status": existing_transaction.status,
+                        "voucher_entry_required": True,
+                        "provider_mode": "manual_admin_verification",
+                    }
+
+                for pending_payment in pending_payments:
+                    pending_payment.status = "cancelled"
+                pending_subscription.status = "cancelled"
+                continue
+
+            if pending_payments or processing_payments:
                 raise OneVoucherError(
                     "This account already has a pending subscription checkout. "
                     "Complete or resolve it before starting another checkout."

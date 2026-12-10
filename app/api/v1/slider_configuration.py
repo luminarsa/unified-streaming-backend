@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
+from app.api.v1.administration_dependencies import get_current_admin
 
 from app.schemas.slider_configuration import (
     SliderCuratedTitleCreate,
@@ -69,6 +70,7 @@ from app.services.slider_configuration import (
 router = APIRouter(
     prefix="/platforms/sliders",
     tags=["Slider Configuration"],
+    dependencies=[Depends(get_current_admin)],
 )
 
 

@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import String, cast, func, or_
@@ -115,7 +116,7 @@ def get_admin_account_detail(db: Session, account_id: UUID) -> dict | None:
             "plan_id": str(plan.id),
             "plan_code": plan.code,
             "plan_name": plan.name,
-            "plan_amount_zar": str((plan.price_minor or 0) / 1000),
+            "plan_amount_zar": str((Decimal(str(plan.price_minor or 0)) / Decimal("1000")).quantize(Decimal("0.01")) ),
             "plan_currency": "ZAR",
             "status": subscription.status,
             "provider": subscription.provider,

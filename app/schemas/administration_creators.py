@@ -76,10 +76,6 @@ class AdminAffiliateListResponse(BaseModel):
     items: list[AdminAffiliateItem]
 
 
-class AdminApproveCreatorApplicationRequest(BaseModel):
-    referral_code: str = Field(min_length=4, max_length=30)
-
-
 class AdminRejectCreatorApplicationRequest(BaseModel):
     review_notes: str = Field(min_length=3, max_length=2000)
 

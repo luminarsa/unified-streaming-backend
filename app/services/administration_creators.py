@@ -183,10 +183,8 @@ def list_affiliates(
 def approve_admin_creator_application(
     db: Session,
     application_id: UUID,
-    referral_code: str,
     admin_account_id: UUID,
 ) -> dict:
-    normalized_code = normalize_code(referral_code)
     try:
         # The creator service's reviewer_account_id references customer accounts,
         # not admin_accounts. Keep that field NULL and record the real admin actor
@@ -194,13 +192,23 @@ def approve_admin_creator_application(
         creator = approve_creator_application(
             db=db,
             application_id=application_id,
-            referral_code=referral_code,
             reviewer_account_id=None,
         )
     except ValueError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail=str(exc))
 
+    referral_row = (
+        db.query(CreatorReferralCode.code)
+        .filter(CreatorReferralCode.creator_id == creator.id)
+        .order_by(CreatorReferralCode.created_at.desc())
+        .first()
+    )
+    if not referral_row:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Affiliate referral code was not created.")
+
+    generated_code = referral_row[0]
     db.add(AdminAuditLog(
         admin_account_id=admin_account_id,
         action="admin.creator_application.approved",
@@ -208,7 +216,7 @@ def approve_admin_creator_application(
             "application_id": str(application_id),
             "creator_profile_id": str(creator.id),
             "creator_account_id": str(creator.account_id),
-            "referral_code": normalized_code,
+            "referral_code": generated_code,
         },
     ))
     db.commit()
@@ -216,7 +224,7 @@ def approve_admin_creator_application(
     return {
         "application_id": application_id,
         "creator_profile_id": creator.id,
-        "referral_code": normalized_code,
+        "referral_code": generated_code,
     }
 
 

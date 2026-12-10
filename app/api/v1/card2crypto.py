@@ -1,11 +1,10 @@
 
 import logging
-from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.v1.dependencies import get_current_account_id, get_db
+from app.api.v1.dependencies import get_db
 from app.services.card2crypto.callback import handle_card2crypto_callback
 
 

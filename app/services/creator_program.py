@@ -123,8 +123,8 @@ def get_first_invoice_discount(db: Session, account_id, gross_amount, currency: 
     first_successful_payment = db.query(PaymentTransaction.id).filter(
         PaymentTransaction.account_id == account_id,
         PaymentTransaction.status == "completed",
-        PaymentTransaction.currency == "USD",
         PaymentTransaction.transaction_type.in_(("initial", "renewal")),
+        PaymentTransaction.subscription_id.isnot(None),
     ).first()
     if first_successful_payment:
         return Decimal(str(gross_amount)), Decimal("0.00"), attribution
@@ -363,7 +363,6 @@ def award_creator_milestone_bonuses(db: Session, creator: CreatorProfile) -> lis
             PaymentTransaction.status == "completed",
             PaymentTransaction.transaction_type == "initial",
             PaymentTransaction.subscription_id.isnot(None),
-            PaymentTransaction.currency == "USD",
         ),
     ).filter(
         ReferralAttribution.creator_id == creator.id,
@@ -438,7 +437,6 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
     completed_count = db.query(func.count(PaymentTransaction.id)).filter(
         PaymentTransaction.account_id == transaction.account_id,
         PaymentTransaction.status == "completed",
-        PaymentTransaction.currency == "USD",
         PaymentTransaction.transaction_type.in_(("initial", "renewal")),
         PaymentTransaction.subscription_id.isnot(None),
     ).scalar() or 0
@@ -451,16 +449,21 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
         Card2CryptoPayment.payment_transaction_id == transaction.id
     ).first()
 
-    # All subscription checkout transactions are USD. PayPal uses the
-    # verified invoice amount; Card2Crypto uses the actual received USD-pegged
-    # USDC/USDT amount. Never use the ZAR display price for commission math.
-    if (transaction.currency or "").upper() != "USD":
-        logger.error("Skipping creator commission for non-USD transaction %s (%s).", transaction.id, transaction.currency)
+    # Commissions support both USD card/PayPal captures and ZAR OneVoucher
+    # captures. Card2Crypto's verified received coin amount is used for USD;
+    # OneVoucher and PayPal use the verified transaction amount in its currency.
+    currency = (transaction.currency or "").upper()
+    if currency not in ("USD", "ZAR"):
+        logger.error(
+            "Skipping creator commission for unsupported transaction currency %s (%s).",
+            transaction.id,
+            transaction.currency,
+        )
         return None
 
     captured_value = (
         card_payment.value_coin
-        if card_payment and card_payment.value_coin is not None
+        if currency == "USD" and card_payment and card_payment.value_coin is not None
         else transaction.amount
     )
     captured = Decimal(str(captured_value)).quantize(Decimal("0.01"))
@@ -482,9 +485,9 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
         commission_rate=rate,
         captured_amount=captured,
         commission_amount=commission,
-        currency="USD",
-        fx_rate_to_zar=None,
-        commission_amount_zar=None,
+        currency=currency,
+        fx_rate_to_zar=Decimal("1.00000000") if currency == "ZAR" else None,
+        commission_amount_zar=commission if currency == "ZAR" else None,
         status="pending" if attribution.risk_flag else "available",
         description=f"Referral commission for payment cycle {completed_count}",
     )
@@ -1105,7 +1108,7 @@ def prepare_weekly_payout_batch(
         commissions = db.query(CreatorCommissionLedger).filter(
             CreatorCommissionLedger.creator_id == creator.id,
             CreatorCommissionLedger.status == "available",
-            CreatorCommissionLedger.currency == "USD",
+            CreatorCommissionLedger.currency.in_(("USD", "ZAR")),
         ).with_for_update(skip_locked=True).all()
         bonuses = db.query(CreatorMilestoneBonus).filter(
             CreatorMilestoneBonus.creator_id == creator.id,
@@ -1121,12 +1124,17 @@ def prepare_weekly_payout_batch(
         components = []
         total_zar = Decimal("0.00")
         for entry in commissions:
-            entry_usd = Decimal(str(entry.commission_amount)).quantize(Decimal("0.01"))
-            entry_zar = (entry_usd * fx_rate).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP
-            )
-            entry.fx_rate_to_zar = fx_rate
-            entry.commission_amount_zar = entry_zar
+            entry_amount = Decimal(str(entry.commission_amount)).quantize(Decimal("0.01"))
+            if entry.currency == "USD":
+                entry_zar = (entry_amount * fx_rate).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+                entry.fx_rate_to_zar = fx_rate
+                entry.commission_amount_zar = entry_zar
+            else:
+                entry_zar = entry_amount
+                entry.fx_rate_to_zar = Decimal("1.00000000")
+                entry.commission_amount_zar = entry_zar
             components.append(("commission", entry, entry_zar))
             total_zar += entry_zar
 

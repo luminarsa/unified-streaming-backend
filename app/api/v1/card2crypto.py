@@ -3,12 +3,9 @@ import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import get_current_account_id, get_db
-from app.services.card2crypto.checkout import create_card2crypto_checkout
-from app.services.card2crypto.client import Card2CryptoError, list_payment_providers
 from app.services.card2crypto.callback import handle_card2crypto_callback
 
 
@@ -20,59 +17,13 @@ router = APIRouter(
 )
 
 
-class Card2CryptoCheckoutRequest(BaseModel):
-    plan_id: UUID
-    idempotency_key: str = Field(..., min_length=1, max_length=100)
-
-
-
-@router.post(
-    "/checkout",
-    status_code=status.HTTP_201_CREATED,
-)
-async def create_card2crypto_checkout_endpoint(
-    payload: Card2CryptoCheckoutRequest,
-    account_id: str = Depends(get_current_account_id),
-    db: Session = Depends(get_db),
-) -> dict:
-    """
-    Create a pending subscription and return the Card2Crypto checkout URL.
-    """
-
-    try:
-        result = await create_card2crypto_checkout(
-            db=db,
-            account_id=UUID(str(account_id)),
-            plan_id=payload.plan_id,
-            idempotency_key=payload.idempotency_key,
-        )
-
-        return result
-
-    except ValueError as exc:
-        db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=str(exc),
-        )
-
-    except Card2CryptoError:
-        db.rollback()
-        logger.exception("Card2Crypto checkout provider request failed")
-
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Card2Crypto could not create the checkout session.",
-        )
-
-    except Exception:
-        db.rollback()
-        logger.exception("Unexpected Card2Crypto checkout error")
-
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Unable to create Card2Crypto checkout.",
-        )
+@router.post("/checkout")
+def retired_card2crypto_checkout_endpoint() -> dict:
+    """Card2Crypto checkout is retired; customers must use 1Voucher."""
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Card2Crypto checkout has been retired. Please use 1Voucher checkout.",
+    )
 
 
 @router.get("/callback")
@@ -139,13 +90,9 @@ def card2crypto_payment_callback(
 
 
 @router.get("/providers")
-async def get_card2crypto_providers() -> dict:
-    """Return live provider availability and minimums from Card2Crypto."""
-    try:
-        return {"providers": await list_payment_providers()}
-    except Card2CryptoError as exc:
-        logger.warning("Card2Crypto provider list is unavailable: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Unable to retrieve Card2Crypto payment providers.",
-        ) from exc
+def retired_card2crypto_providers_endpoint() -> dict:
+    """Card2Crypto provider discovery is retired with its checkout flow."""
+    raise HTTPException(
+        status_code=status.HTTP_410_GONE,
+        detail="Card2Crypto is no longer an available payment provider. Please use 1Voucher.",
+    )

@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 
 CreatorApplicationStatus = Literal["pending", "approved", "rejected", "withdrawn"]
@@ -74,10 +74,6 @@ class AdminAffiliateListResponse(BaseModel):
     limit: int
     offset: int
     items: list[AdminAffiliateItem]
-
-
-class AdminApproveCreatorApplicationRequest(BaseModel):
-    referral_code: str = Field(min_length=4, max_length=30)
 
 
 class AdminRejectCreatorApplicationRequest(BaseModel):

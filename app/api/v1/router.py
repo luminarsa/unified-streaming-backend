@@ -17,6 +17,8 @@ from app.api.v1.creators import router as creators_router
 from app.api.v1.administration_auth import router as administration_auth_router
 from app.api.v1.administration_dashboard import router as administration_dashboard_router
 from app.api.v1.administration_creators import router as administration_creators_router
+from app.api.v1.administration_accounts import router as administration_accounts_router
+from app.api.v1.administration_affiliate_management import router as administration_affiliate_management_router
 from app.api.v1.administration_onevoucher import router as administration_onevoucher_router
 
 api_router = APIRouter()
@@ -29,6 +31,8 @@ api_router.include_router(auth_router)
 api_router.include_router(administration_auth_router)
 api_router.include_router(administration_dashboard_router)
 api_router.include_router(administration_creators_router)
+api_router.include_router(administration_accounts_router)
+api_router.include_router(administration_affiliate_management_router)
 api_router.include_router(administration_onevoucher_router)
 api_router.include_router(account_router)
 api_router.include_router(

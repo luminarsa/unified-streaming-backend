@@ -3,9 +3,9 @@ from app.db.session import SessionLocal
 from app.models.commercial import Plan, StreamingPlatform, PlanEntitlement
 
 PLANS = [
-    {"code": "starter", "name": "Starter", "price_minor": 10000},
-    {"code": "plus", "name": "Plus", "price_minor": 15000},
-    {"code": "ultimate", "name": "Ultimate", "price_minor": 18000},
+    {"code": "starter", "name": "Starter", "price_minor": 100000},
+    {"code": "plus", "name": "Plus", "price_minor": 150000},
+    {"code": "ultimate", "name": "Ultimate", "price_minor": 180000},
 ]
 PLATFORMS = [
     ("netflix","Netflix","streaming"), ("disney-plus","Disney+","streaming"),

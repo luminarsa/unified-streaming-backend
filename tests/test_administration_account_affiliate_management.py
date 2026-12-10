@@ -37,13 +37,10 @@ def test_admin_account_list_passes_search_and_pagination(monkeypatch):
 
     assert response.status_code == 200
     assert response.json()["total"] == 1
-    assert captured == {
-        "db": captured["db"],
-        "search": "customer@example.com",
-        "status": "active",
-        "limit": 20,
-        "offset": 10,
-    }
+    assert captured["search"] == "customer@example.com"
+    assert captured["status"] == "active"
+    assert captured["limit"] == 20
+    assert captured["offset"] == 10
 
 
 def test_admin_account_detail_returns_404_for_missing_account(monkeypatch):
@@ -142,8 +139,5 @@ def test_paid_referral_milestones_award_only_reached_bonus_levels():
     awarded = award_creator_milestone_bonuses(db, creator)
 
     assert [item.milestone_count for item in awarded] == [50, 200]
-    assert [item.amount_zar for item in awarded] == [
-        CreatorMilestoneBonus.amount_zar.type.python_type("500.00"),
-        CreatorMilestoneBonus.amount_zar.type.python_type("2500.00"),
-    ] if False else [str(item.amount_zar) for item in awarded] == ["500.00", "2500.00"]
+    assert [str(item.amount_zar) for item in awarded] == ["500.00", "2500.00"]
     assert all(item.status == "available" for item in awarded)

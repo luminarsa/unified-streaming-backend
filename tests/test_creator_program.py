@@ -279,7 +279,12 @@ def test_verified_payment_commission_is_linked_to_registration_attribution(
     paid_cycle_count,
     expected_rate,
     expected_commission,
+    monkeypatch,
 ):
+    monkeypatch.setattr(
+        "app.services.creator_program.award_creator_milestone_bonuses",
+        lambda *args, **kwargs: [],
+    )
     account_id = uuid4()
     creator_id = uuid4()
     attribution_id = uuid4()
@@ -327,7 +332,11 @@ def test_verified_payment_commission_is_linked_to_registration_attribution(
     db.add.assert_called_once_with(result)
 
 
-def test_creator_commission_is_not_created_after_third_paid_subscription_cycle():
+def test_creator_commission_is_not_created_after_third_paid_subscription_cycle(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.creator_program.award_creator_milestone_bonuses",
+        lambda *args, **kwargs: [],
+    )
     attribution = SimpleNamespace(
         id=uuid4(),
         creator_id=uuid4(),
@@ -375,7 +384,11 @@ def test_creator_commission_is_not_created_for_unpaid_or_addon_transactions():
 
 
 
-def test_card2crypto_commission_uses_actual_received_stablecoin_amount():
+def test_card2crypto_commission_uses_actual_received_stablecoin_amount(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.creator_program.award_creator_milestone_bonuses",
+        lambda *args, **kwargs: [],
+    )
     attribution = SimpleNamespace(
         id=uuid4(),
         creator_id=uuid4(),

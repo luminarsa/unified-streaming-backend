@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models.commercial import Card2CryptoPayment, Plan, Subscription
 from app.models.identity import Account
-from app.models.onevoucher_payment import OneVoucherPayment
+from app.models.onevoucher_payment import OneVoucherPayment, OneVoucherVoucherRegistry
 from app.models.payment_transaction import PaymentTransaction
 from app.services.subscription_periods import calculate_queued_subscription_period
 
@@ -314,8 +314,24 @@ def redeem_onevoucher(db: Session, account_id: UUID, transaction_id: UUID, pin: 
         ).with_for_update().first()
         if not subscription or subscription.account_id != account_id or subscription.status != "pending":
             raise OneVoucherError("The associated subscription is not awaiting payment.")
-        if db.query(OneVoucherPayment).filter(OneVoucherPayment.voucher_id == fingerprint).first():
-            raise OneVoucherError("This voucher PIN has already been submitted.")
+        # Check the permanent fingerprint registry, not only the payment row.
+        # The registry has no cascading foreign keys, so deleting an account,
+        # subscription, or payment cannot make a previously used voucher reusable.
+        if db.query(OneVoucherVoucherRegistry).filter(
+            OneVoucherVoucherRegistry.voucher_fingerprint == fingerprint
+        ).first():
+            raise OneVoucherError("This voucher PIN has already been used for a subscription.")
+
+        # The primary-key constraint is the final concurrency guard. Two
+        # simultaneous submissions of the same PIN cannot both be accepted.
+        registry_entry = OneVoucherVoucherRegistry(
+            voucher_fingerprint=fingerprint,
+            first_account_id=account_id,
+            first_subscription_id=subscription.id,
+            first_payment_transaction_id=transaction.id,
+        )
+        db.add(registry_entry)
+        db.flush()
 
         now = datetime.now(timezone.utc)
         period_start, period_end = calculate_queued_subscription_period(

@@ -6,6 +6,8 @@ from cryptography.fernet import Fernet
 
 from app.services.subscriptions import _plan_display_price
 
+from app.models.onevoucher_payment import OneVoucherVoucherRegistry
+
 from app.services.onevoucher import (
     OneVoucherError,
     _plan_amount_zar,
@@ -30,6 +32,11 @@ class OneVoucherFoundationTests(unittest.TestCase):
         self.settings.onevoucher_pin_fingerprint_key = self.old_fingerprint_key
         self.settings.onevoucher_pin_encryption_key = self.old_encryption_key
         self.settings.payment_encryption_key = self.old_payment_encryption_key
+
+    def test_permanent_voucher_registry_has_unique_fingerprint_without_cascading_foreign_keys(self):
+        table = OneVoucherVoucherRegistry.__table__
+        self.assertTrue(table.c.voucher_fingerprint.primary_key)
+        self.assertEqual(len(table.foreign_keys), 0)
 
     def test_subscription_plan_response_uses_1000_divisor(self):
         plan = SimpleNamespace(price_minor=Decimal("69990"))

@@ -45,3 +45,20 @@ class OneVoucherPayment(Base):
         CheckConstraint("redeemed_amount IS NULL OR redeemed_amount >= 0", name="check_onevoucher_redeemed_amount"),
         CheckConstraint("currency = 'ZAR'", name="check_onevoucher_currency_zar"),
     )
+
+
+
+class OneVoucherVoucherRegistry(Base):
+    """Permanent record of every voucher PIN ever accepted for submission.
+
+    This table intentionally has no cascading foreign keys. Its fingerprints
+    must survive account, subscription, and payment deletion.
+    """
+
+    __tablename__ = "onevoucher_voucher_registry"
+
+    voucher_fingerprint = Column(String(64), primary_key=True)
+    first_account_id = Column(UUID(as_uuid=True), nullable=True, index=True)
+    first_subscription_id = Column(UUID(as_uuid=True), nullable=True, index=True)
+    first_payment_transaction_id = Column(UUID(as_uuid=True), nullable=True, index=True)
+    first_submitted_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)

@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 from app.models.creator_program import (
     CreatorApplication, CreatorProfile, CreatorReferralCode,
-    ReferralAttribution, CreatorCommissionLedger, CreatorBenefitPeriod,
+    ReferralAttribution, CreatorCommissionLedger, CreatorMilestoneBonus, CreatorBenefitPeriod,
     CreatorAuditLog, CreatorPayoutProfile, CreatorPayoutBatch, CreatorPayoutItem, CreatorPayoutAllocation,
     CreatorApplicationMarketingChannel,
 )
@@ -440,6 +440,7 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
         PaymentTransaction.status == "completed",
         PaymentTransaction.currency == "USD",
         PaymentTransaction.transaction_type.in_(("initial", "renewal")),
+        PaymentTransaction.subscription_id.isnot(None),
     ).scalar() or 0
 
     if completed_count < 1 or completed_count > 3:

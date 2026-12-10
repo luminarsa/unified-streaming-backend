@@ -23,6 +23,13 @@ verification. Lumina does not claim to have independently validated a voucher.
    a terminated account. Reinstatement preserves strikes unless the admin
    explicitly sets `reset_strikes: true`.
 
+Every submitted voucher PIN is recorded in `onevoucher_voucher_registry` by its
+HMAC fingerprint. This is a permanent, global one-time-use ledger: it blocks the
+same PIN across different accounts and subscriptions, including after a voucher
+is invalidated or its original account/subscription/payment records are deleted.
+The migration backfills this registry from all existing `onevoucher_payments`
+rows. The registry stores fingerprints and non-FK reference IDs, never raw PINs.
+
 Strikes apply across the customer's entire account, not to a single checkout.
 A reversed strike is removed from the account-wide active strike count. Reversing a strike does not automatically reactivate a cancelled subscription; the customer must submit a corrected voucher through a new checkout.
 Customer login and existing API sessions are blocked while account status is

@@ -13,13 +13,34 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.models.commercial import Plan, Subscription
+from app.models.commercial import Card2CryptoPayment, Plan, Subscription
 from app.models.identity import Account
 from app.models.onevoucher_payment import OneVoucherPayment
 from app.models.payment_transaction import PaymentTransaction
 from app.services.subscription_periods import calculate_queued_subscription_period
 
 CENT = Decimal("0.01")
+
+
+def _is_retired_card2crypto_checkout(
+    pending_payments: list,
+    processing_payments: list,
+    linked_transactions: list,
+    card2crypto_payments: dict,
+) -> bool:
+    """Return true only for unpaid legacy Card2Crypto attempts safe to retire."""
+    if not pending_payments or processing_payments:
+        return False
+    if any(item.status == "completed" for item in linked_transactions):
+        return False
+    if not all(item.provider == "card2crypto" for item in pending_payments):
+        return False
+
+    for transaction in pending_payments:
+        payment = card2crypto_payments.get(transaction.id)
+        if payment is not None and payment.status not in ("pending", "failed", "expired"):
+            return False
+    return True
 
 
 class OneVoucherError(Exception):
@@ -131,6 +152,33 @@ def create_onevoucher_checkout(db: Session, account_id: UUID, plan_id: UUID, ide
             processing_payments = [
                 item for item in linked_transactions if item.status == "processing"
             ]
+
+            # Card2Crypto has been retired in favour of 1Voucher. Cancel only
+            # legacy Card2Crypto attempts that are still unpaid; never retire
+            # a paid/processing provider record or a completed transaction.
+            card2crypto_payments = {}
+            if pending_payments and all(
+                item.provider == "card2crypto" for item in pending_payments
+            ):
+                for item in pending_payments:
+                    card_payment = db.query(Card2CryptoPayment).filter(
+                        Card2CryptoPayment.payment_transaction_id == item.id
+                    ).first()
+                    card2crypto_payments[item.id] = card_payment
+
+            if _is_retired_card2crypto_checkout(
+                pending_payments,
+                processing_payments,
+                linked_transactions,
+                card2crypto_payments,
+            ):
+                for item in pending_payments:
+                    item.status = "cancelled"
+                    card_payment = card2crypto_payments.get(item.id)
+                    if card_payment is not None and card_payment.status == "pending":
+                        card_payment.status = "expired"
+                pending_subscription.status = "cancelled"
+                continue
 
             # A OneVoucher checkout has no external invoice or wallet until the
             # PIN is submitted. It is therefore safe to reuse the same-plan

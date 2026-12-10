@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
+from app.api.v1.administration_dependencies import get_current_admin
 
 from app.schemas.platform import (
     PlatformCreate,
@@ -50,6 +51,7 @@ from app.services.platform import (
 router = APIRouter(
     prefix="/platforms",
     tags=["Platforms"],
+    dependencies=[Depends(get_current_admin)],
 )
 
 

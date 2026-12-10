@@ -6,7 +6,7 @@ from sqlalchemy import String, cast, func, or_
 from sqlalchemy.orm import Session
 
 from app.models.identity import Account, Profile
-from app.models.commercial import Plan, Subscription
+from app.models.commercial import Card2CryptoPayment, Plan, Subscription
 from app.models.payment_transaction import PaymentTransaction
 
 
@@ -28,8 +28,13 @@ def _profile_items(db: Session, account_id) -> list[dict]:
 def _spend_summary(db: Session, account_id) -> dict:
     rows = db.query(
         PaymentTransaction.currency,
-        func.coalesce(func.sum(PaymentTransaction.amount), 0),
+        func.coalesce(func.sum(func.coalesce(
+            Card2CryptoPayment.value_coin, PaymentTransaction.amount
+        )), 0),
         func.count(PaymentTransaction.id),
+    ).outerjoin(
+        Card2CryptoPayment,
+        Card2CryptoPayment.payment_transaction_id == PaymentTransaction.id,
     ).filter(
         PaymentTransaction.account_id == account_id,
         PaymentTransaction.status == "completed",
@@ -134,7 +139,10 @@ def get_admin_account_detail(db: Session, account_id: UUID) -> dict | None:
         else:
             past_subscriptions.append(item)
 
-    transactions = db.query(PaymentTransaction).filter(
+    transactions = db.query(PaymentTransaction, Card2CryptoPayment).outerjoin(
+        Card2CryptoPayment,
+        Card2CryptoPayment.payment_transaction_id == PaymentTransaction.id,
+    ).filter(
         PaymentTransaction.account_id == account.id,
         PaymentTransaction.status == "completed",
         PaymentTransaction.transaction_type.in_(("initial", "renewal", "plan_change")),
@@ -166,11 +174,15 @@ def get_admin_account_detail(db: Session, account_id: UUID) -> dict | None:
                 "id": str(tx.id),
                 "subscription_id": str(tx.subscription_id) if tx.subscription_id else None,
                 "transaction_type": tx.transaction_type,
-                "amount": str(tx.amount),
+                "amount": str(
+                    card_payment.value_coin
+                    if card_payment and card_payment.value_coin is not None
+                    else tx.amount
+                ),
                 "currency": tx.currency,
                 "provider": tx.provider,
                 "completed_at": tx.completed_at.isoformat() if tx.completed_at else None,
             }
-            for tx in transactions
+            for tx, card_payment in transactions
         ],
     }

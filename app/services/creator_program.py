@@ -1,6 +1,7 @@
 import re
 import uuid
 import logging
+import secrets
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -25,6 +26,19 @@ from app.models.creator_program import (
 
 def normalize_code(code: str) -> str:
     return re.sub(r"[^A-Z0-9]", "", (code or "").strip().upper())
+
+
+def generate_creator_referral_code(db: Session, display_name: str) -> str:
+    """Create a short, readable, globally unique affiliate referral code."""
+    stem = normalize_code(display_name)[:6] or "LUMINA"
+    for _ in range(100):
+        candidate = f"{stem}{secrets.randbelow(100):02d}"
+        exists = db.query(CreatorReferralCode.id).filter(
+            CreatorReferralCode.code == candidate
+        ).first()
+        if not exists:
+            return candidate
+    raise ValueError("Could not generate a unique referral code. Please try again.")
 
 
 def validate_referral_code(db: Session, code: str | None):
@@ -195,7 +209,6 @@ def apply_for_creator(
 def approve_creator_application(
     db: Session,
     application_id,
-    referral_code: str,
     reviewer_account_id=None,
 ):
     """Internal service entry point. Do not expose as a public route until admin auth exists."""
@@ -205,11 +218,6 @@ def approve_creator_application(
     if not application or application.status != "pending":
         raise ValueError("Pending creator application was not found.")
 
-    code = normalize_code(referral_code)
-    if len(code) < 4 or len(code) > 30:
-        raise ValueError("Referral code must contain 4 to 30 letters or numbers.")
-    if db.query(CreatorReferralCode).filter(CreatorReferralCode.code == code).first():
-        raise ValueError("Referral code is already in use.")
 
     plan = db.query(Plan).filter(
         func.upper(Plan.code) == "HOUSEHOLD_PLUS",
@@ -233,6 +241,7 @@ def approve_creator_application(
     db.add(creator)
     db.flush()
 
+    code = generate_creator_referral_code(db, application.display_name)
     referral = CreatorReferralCode(creator_id=creator.id, code=code, is_active=True)
     db.add(referral)
 

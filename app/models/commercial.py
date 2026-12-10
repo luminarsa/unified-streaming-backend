@@ -28,7 +28,7 @@ class Plan(Base):
     name = Column(String(80), nullable=False)
 
     # Customer-facing ZAR plan price is stored in thousandths; 69990 represents R69.99.
-    # Checkout and creator commission calculations use paypal_price in USD.
+    # PayPal and Card2Crypto charge paypal_price in USD; 1Voucher uses the stored ZAR amount.
     price_minor = Column(Numeric, nullable=False)
     currency = Column(String(3), default="ZAR", nullable=False)
     paypal_price = Column(Numeric(10, 2))

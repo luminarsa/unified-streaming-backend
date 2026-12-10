@@ -347,6 +347,59 @@ def calculate_creator_commission(captured_amount, cycle_number: int):
     return rate, commission
 
 
+def award_creator_milestone_bonuses(db: Session, creator: CreatorProfile) -> list:
+    """Award each one-time milestone after counting unique referred accounts with a paid initial subscription."""
+    milestones = {
+        50: Decimal("500.00"),
+        200: Decimal("2500.00"),
+        500: Decimal("7500.00"),
+    }
+    paid_referrals = db.query(
+        func.count(func.distinct(ReferralAttribution.referred_account_id))
+    ).join(
+        PaymentTransaction,
+        and_(
+            PaymentTransaction.account_id == ReferralAttribution.referred_account_id,
+            PaymentTransaction.status == "completed",
+            PaymentTransaction.transaction_type == "initial",
+            PaymentTransaction.subscription_id.isnot(None),
+            PaymentTransaction.currency == "USD",
+        ),
+    ).filter(
+        ReferralAttribution.creator_id == creator.id,
+    ).scalar() or 0
+
+    awarded = []
+    for milestone_count, amount_zar in milestones.items():
+        if paid_referrals < milestone_count:
+            continue
+        existing = db.query(CreatorMilestoneBonus.id).filter(
+            CreatorMilestoneBonus.creator_id == creator.id,
+            CreatorMilestoneBonus.milestone_count == milestone_count,
+        ).first()
+        if existing:
+            continue
+        bonus = CreatorMilestoneBonus(
+            creator_id=creator.id,
+            milestone_count=milestone_count,
+            amount_zar=amount_zar,
+            status="available",
+        )
+        db.add(bonus)
+        db.flush()
+        db.add(CreatorAuditLog(
+            creator_id=creator.id,
+            action="creator_milestone_bonus_awarded",
+            details={
+                "milestone_count": milestone_count,
+                "amount_zar": str(amount_zar),
+                "paid_referral_count": int(paid_referrals),
+            },
+        ))
+        awarded.append(bonus)
+    return awarded
+
+
 def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
     """Call only after a provider's payment has been verified; caller owns the transaction commit."""
     if (
@@ -366,9 +419,15 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
     if not attribution:
         return None
 
-    creator = db.query(CreatorProfile).filter(CreatorProfile.id == attribution.creator_id).first()
+    creator = db.query(CreatorProfile).filter(
+        CreatorProfile.id == attribution.creator_id
+    ).with_for_update().first()
     if not creator or creator.status != "approved":
         return None
+
+    # Milestone bonuses are independent of the three-cycle commission cap:
+    # every unique referred account's first successful paid subscription counts.
+    award_creator_milestone_bonuses(db, creator)
 
     existing = db.query(CreatorCommissionLedger).filter(
         CreatorCommissionLedger.payment_transaction_id == transaction.id
@@ -1006,7 +1065,7 @@ def prepare_weekly_payout_batch(
     period_end,
     usd_to_zar_rate: Decimal,
 ):
-    """Convert available USD commissions to ZAR at the payout batch FX snapshot."""
+    """Convert USD commissions and include available ZAR milestone bonuses in one payout."""
     from app.models.creator_program import (
         CreatorPayoutBatch,
         CreatorPayoutItem,
@@ -1042,42 +1101,50 @@ def prepare_weekly_payout_batch(
     ).all()
 
     for creator in creators:
-        entries = db.query(CreatorCommissionLedger).filter(
+        commissions = db.query(CreatorCommissionLedger).filter(
             CreatorCommissionLedger.creator_id == creator.id,
             CreatorCommissionLedger.status == "available",
             CreatorCommissionLedger.currency == "USD",
+        ).with_for_update(skip_locked=True).all()
+        bonuses = db.query(CreatorMilestoneBonus).filter(
+            CreatorMilestoneBonus.creator_id == creator.id,
+            CreatorMilestoneBonus.status == "available",
         ).with_for_update(skip_locked=True).all()
 
         payout_profile = db.query(CreatorPayoutProfile).filter(
             CreatorPayoutProfile.creator_id == creator.id
         ).first()
-        if not entries or not payout_profile:
+        if (not commissions and not bonuses) or not payout_profile:
             continue
 
-        converted_entries = []
+        components = []
         total_zar = Decimal("0.00")
-        for entry in entries:
+        for entry in commissions:
             entry_usd = Decimal(str(entry.commission_amount)).quantize(Decimal("0.01"))
             entry_zar = (entry_usd * fx_rate).quantize(
-                Decimal("0.01"),
-                rounding=ROUND_HALF_UP,
+                Decimal("0.01"), rounding=ROUND_HALF_UP
             )
             entry.fx_rate_to_zar = fx_rate
             entry.commission_amount_zar = entry_zar
-            converted_entries.append((entry, entry_zar))
+            components.append(("commission", entry, entry_zar))
             total_zar += entry_zar
+
+        for bonus in bonuses:
+            bonus_zar = Decimal(str(bonus.amount_zar)).quantize(Decimal("0.01"))
+            components.append(("bonus", bonus, bonus_zar))
+            total_zar += bonus_zar
 
         total_zar = total_zar.quantize(Decimal("0.01"))
         debt = Decimal(str(creator.debt_balance_zar or 0)).quantize(Decimal("0.01"))
         if (total_zar - debt).quantize(Decimal("0.01")) < Decimal("100.00"):
-            for entry, _ in converted_entries:
+            for entry in commissions:
                 entry.fx_rate_to_zar = None
                 entry.commission_amount_zar = None
             continue
 
         remaining_debt = debt
         allocations = []
-        for entry, entry_amount in converted_entries:
+        for component_type, entry, entry_amount in components:
             if entry_amount <= 0:
                 continue
             if remaining_debt >= entry_amount:
@@ -1088,19 +1155,21 @@ def prepare_weekly_payout_batch(
             net_allocation = (entry_amount - remaining_debt).quantize(Decimal("0.01"))
             remaining_debt = Decimal("0.00")
             entry.status = "reserved"
-            allocations.append((entry, net_allocation))
+            allocations.append((component_type, entry, net_allocation))
 
         actual_payout_total = sum(
-            (amount for _, amount in allocations),
+            (amount for _, _, amount in allocations),
             Decimal("0.00"),
         ).quantize(Decimal("0.01"))
 
         if actual_payout_total < Decimal("100.00"):
             creator.debt_balance_zar = debt
-            for entry, _ in converted_entries:
+            for entry in commissions:
                 entry.status = "available"
                 entry.fx_rate_to_zar = None
                 entry.commission_amount_zar = None
+            for bonus in bonuses:
+                bonus.status = "available"
             continue
 
         creator.debt_balance_zar = remaining_debt
@@ -1115,10 +1184,11 @@ def prepare_weekly_payout_batch(
         db.add(item)
         db.flush()
 
-        for entry, allocation_amount in allocations:
+        for component_type, entry, allocation_amount in allocations:
             db.add(CreatorPayoutAllocation(
                 payout_item_id=item.id,
-                commission_entry_id=entry.id,
+                commission_entry_id=entry.id if component_type == "commission" else None,
+                bonus_entry_id=entry.id if component_type == "bonus" else None,
                 amount=allocation_amount,
             ))
 
@@ -1146,11 +1216,19 @@ def mark_creator_payout_paid(db: Session, payout_item_id, payout_method: str, pa
         CreatorPayoutAllocation.payout_item_id == item.id
     ).all()
     for allocation in allocations:
-        entry = db.query(CreatorCommissionLedger).filter(
-            CreatorCommissionLedger.id == allocation.commission_entry_id
-        ).with_for_update().first()
-        if entry and entry.status == "reserved":
-            entry.status = "paid"
+        if allocation.commission_entry_id:
+            entry = db.query(CreatorCommissionLedger).filter(
+                CreatorCommissionLedger.id == allocation.commission_entry_id
+            ).with_for_update().first()
+            if entry and entry.status == "reserved":
+                entry.status = "paid"
+        elif allocation.bonus_entry_id:
+            bonus = db.query(CreatorMilestoneBonus).filter(
+                CreatorMilestoneBonus.id == allocation.bonus_entry_id
+            ).with_for_update().first()
+            if bonus and bonus.status == "reserved":
+                bonus.status = "paid"
+                bonus.paid_at = datetime.now(timezone.utc)
 
     item.status = "paid"
     item.payout_method = payout_method

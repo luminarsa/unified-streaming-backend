@@ -1,4 +1,3 @@
-from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -21,7 +20,7 @@ router = APIRouter(
 @router.get("")
 def admin_list_accounts(
     search: str | None = Query(default=None, max_length=320),
-    status: Literal["active", "inactive", "suspended", "terminated"] | None = Query(default=None),
+    status: str | None = Query(default=None, max_length=30),
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     _auth_context: dict = Depends(get_current_admin),

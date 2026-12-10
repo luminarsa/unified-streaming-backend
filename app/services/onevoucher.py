@@ -135,7 +135,7 @@ def create_onevoucher_checkout(db: Session, account_id: UUID, plan_id: UUID, ide
             # A OneVoucher checkout has no external invoice or wallet until the
             # PIN is submitted. It is therefore safe to reuse the same-plan
             # checkout or cancel an abandoned one when the customer changes plan.
-            if pending_payments and all(
+            if pending_payments and not processing_payments and all(
                 item.provider == "onevoucher" for item in pending_payments
             ):
                 if (

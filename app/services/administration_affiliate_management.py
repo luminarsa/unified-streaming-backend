@@ -192,7 +192,7 @@ def get_managed_affiliate_detail(
         ReferralAttribution.creator_id == creator.id,
         PaymentTransaction.status == "completed",
         PaymentTransaction.subscription_id.isnot(None),
-        PaymentTransaction.transaction_type.in_(("initial", "renewal")),
+        PaymentTransaction.transaction_type.in_(("initial", "renewal", "plan_change")),
     ).group_by(PaymentTransaction.currency).all()
     revenue_by_currency = {
         currency: str(amount or 0) for currency, amount in revenue_rows
@@ -235,7 +235,6 @@ def get_managed_affiliate_detail(
         PaymentTransaction.status == "completed",
         PaymentTransaction.transaction_type == "initial",
         PaymentTransaction.subscription_id.isnot(None),
-        PaymentTransaction.currency == "USD",
     ).scalar() or 0
 
     codes = db.query(CreatorReferralCode).filter(

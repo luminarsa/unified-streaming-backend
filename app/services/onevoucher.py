@@ -145,6 +145,7 @@ def create_onevoucher_checkout(db: Session, account_id: UUID, plan_id: UUID, ide
                     and Decimal(str(pending_payments[0].amount)) == amount
                 ):
                     existing_transaction = pending_payments[0]
+                    db.commit()
                     return {
                         "success": True,
                         "message": "Existing 1Voucher checkout returned. Submit the 16-digit voucher PIN to activate your subscription.",

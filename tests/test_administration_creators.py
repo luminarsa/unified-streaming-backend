@@ -117,7 +117,6 @@ def test_admin_approval_endpoint_records_admin_and_returns_creator(monkeypatch):
     monkeypatch.setattr(admin_creators_api, "approve_admin_creator_application", fake_approve)
     response = client.post(
         f"/api/v1/admin/affiliates/applications/{application_id}/approve",
-        json={"referral_code": "ESCAPE10"},
     )
 
     assert response.status_code == 200
@@ -145,15 +144,6 @@ def test_admin_rejection_endpoint_requires_review_notes_and_records_admin(monkey
     assert response.json()["status"] == "rejected"
     assert captured["admin_account_id"] == admin.id
     assert captured["application_id"] == application_id
-
-
-def test_admin_rejects_invalid_referral_code_payload():
-    client, _ = _client()
-    response = client.post(
-        f"/api/v1/admin/affiliates/applications/{uuid4()}/approve",
-        json={"referral_code": "bad"},
-    )
-    assert response.status_code == 422
 
 
 def test_admin_list_affiliates_pending_returns_applications_without_mixing_profiles(monkeypatch):

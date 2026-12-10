@@ -103,18 +103,61 @@ def create_onevoucher_checkout(db: Session, account_id: UUID, plan_id: UUID, ide
             raise OneVoucherError("The selected plan was not found or is inactive.")
         amount = _plan_amount_zar(plan)
 
-        existing_subscription = db.query(Subscription).filter(
+        # The frontend may create a pending subscription request before it
+        # starts the selected payment provider's checkout. Reuse that unpaid
+        # request when it belongs to this plan and has no payment transaction.
+        # Only a real unresolved payment transaction should block another
+        # checkout; active subscriptions are deliberately not checked here.
+        pending_subscriptions = db.query(Subscription).filter(
             Subscription.account_id == account_id,
             Subscription.status == "pending",
-        ).order_by(Subscription.created_at.desc()).first()
-        if existing_subscription:
-            raise OneVoucherError("This account already has a pending subscription checkout. Complete or resolve it before starting another checkout.")
+        ).order_by(Subscription.created_at.desc()).all()
 
-        subscription = Subscription(
-            account_id=account.id, plan_id=plan.id, status="pending",
-            provider="onevoucher", cancel_at_period_end=False,
-        )
-        db.add(subscription)
+        subscription = None
+        for pending_subscription in pending_subscriptions:
+            linked_transactions = db.query(PaymentTransaction).filter(
+                PaymentTransaction.subscription_id == pending_subscription.id,
+                PaymentTransaction.account_id == account_id,
+            ).all()
+
+            unresolved_payment = any(
+                item.status in ("pending", "processing")
+                for item in linked_transactions
+            )
+            if unresolved_payment:
+                raise OneVoucherError(
+                    "This account already has a pending subscription checkout. "
+                    "Complete or resolve it before starting another checkout."
+                )
+
+            # A completed transaction should never be attached to a pending
+            # subscription. Do not silently reuse or overwrite that record.
+            if any(item.status == "completed" for item in linked_transactions):
+                raise OneVoucherError(
+                    "A previous subscription payment needs administrator review "
+                    "before another checkout can be started."
+                )
+
+            # Failed/cancelled/refunded attempts are no longer live checkouts.
+            # A request with no transaction is only a pre-checkout placeholder.
+            pending_subscription.status = "cancelled"
+
+            if (
+                pending_subscription.plan_id == plan.id
+                and not linked_transactions
+                and subscription is None
+            ):
+                subscription = pending_subscription
+                subscription.status = "pending"
+                subscription.provider = "onevoucher"
+                subscription.cancel_at_period_end = False
+
+        if subscription is None:
+            subscription = Subscription(
+                account_id=account.id, plan_id=plan.id, status="pending",
+                provider="onevoucher", cancel_at_period_end=False,
+            )
+            db.add(subscription)
         db.flush()
         transaction = PaymentTransaction(
             account_id=account.id, subscription_id=subscription.id,

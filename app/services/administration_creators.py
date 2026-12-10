@@ -1,3 +1,5 @@
+import html
+import logging
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -12,12 +14,15 @@ from app.models.creator_program import (
     CreatorReferralCode,
     CreatorPayoutProfile,
 )
+from app.services.mailing_system.email_service import send_email
 from app.services.creator_program import (
     approve_creator_application,
     reject_creator_application,
     normalize_code,
     creator_payout_details_data,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _application_data(application: CreatorApplication, account: Account, channels: list) -> dict:
@@ -242,3 +247,42 @@ def reject_admin_creator_application(
         },
     ))
     db.commit()
+
+    # Notify the applicant only after the rejection has been committed. Email
+    # delivery failures must never undo or obscure the administrator's decision.
+    application = db.get(CreatorApplication, application_id)
+    account = db.get(Account, application.account_id) if application else None
+    if account and account.email:
+        display_name = application.display_name or "there"
+        reason_text = review_notes.strip()
+        safe_name = html.escape(display_name)
+        safe_reason = html.escape(reason_text)
+
+        text_body = (
+            f"Hi {display_name},\n\n"
+            "Thank you for applying to the Lumina Creator Programme. "
+            "After reviewing your application, we are unable to approve it at this time.\n\n"
+            f"Review notes: {reason_text}\n\n"
+            "If you have questions about this decision, please contact Lumina Support.\n\n"
+            "Thank you,\nLumina"
+        )
+        html_body = (
+            f"<p>Hi {safe_name},</p>"
+            "<p>Thank you for applying to the Lumina Creator Programme. "
+            "After reviewing your application, we are unable to approve it at this time.</p>"
+            f"<p><strong>Review notes:</strong> {safe_reason}</p>"
+            "<p>If you have questions about this decision, please contact Lumina Support.</p>"
+            "<p>Thank you,<br>Lumina</p>"
+        )
+        try:
+            send_email(
+                recipient=account.email,
+                subject="Update on your Lumina Creator Programme application",
+                html_body=html_body,
+                text_body=text_body,
+            )
+        except Exception:
+            logger.exception(
+                "Creator rejection email could not be sent for application %s",
+                application_id,
+            )

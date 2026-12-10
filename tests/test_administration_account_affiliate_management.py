@@ -1,0 +1,149 @@
+from types import SimpleNamespace
+from uuid import uuid4
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app.api.v1 import administration_accounts as accounts_api
+from app.api.v1 import administration_affiliate_management as affiliate_api
+from app.api.v1.administration_dependencies import get_current_admin
+from app.db.session import get_db
+from app.models.creator_program import CreatorMilestoneBonus
+from app.services.creator_program import award_creator_milestone_bonuses
+
+
+def _client(router):
+    app = FastAPI()
+    app.include_router(router, prefix="/api/v1")
+    admin = SimpleNamespace(id=uuid4(), role="super_admin")
+    app.dependency_overrides[get_current_admin] = lambda: {"admin": admin}
+    app.dependency_overrides[get_db] = lambda: object()
+    return TestClient(app)
+
+
+def test_admin_account_list_passes_search_and_pagination(monkeypatch):
+    client = _client(accounts_api.router)
+    captured = {}
+
+    def fake_list(**kwargs):
+        captured.update(kwargs)
+        return {"total": 1, "items": [{"id": str(uuid4()), "email": "customer@example.com"}]}
+
+    monkeypatch.setattr(accounts_api, "list_admin_accounts", fake_list)
+    response = client.get(
+        "/api/v1/admin/accounts",
+        params={"search": "customer@example.com", "status": "active", "limit": 20, "offset": 10},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["total"] == 1
+    assert captured == {
+        "db": captured["db"],
+        "search": "customer@example.com",
+        "status": "active",
+        "limit": 20,
+        "offset": 10,
+    }
+
+
+def test_admin_account_detail_returns_404_for_missing_account(monkeypatch):
+    client = _client(accounts_api.router)
+    monkeypatch.setattr(accounts_api, "get_admin_account_detail", lambda **kwargs: None)
+    response = client.get(f"/api/v1/admin/accounts/{uuid4()}")
+    assert response.status_code == 404
+
+
+def test_admin_affiliate_list_passes_search_and_status(monkeypatch):
+    client = _client(affiliate_api.router)
+    captured = {}
+
+    def fake_list(**kwargs):
+        captured.update(kwargs)
+        return {"total": 0, "items": []}
+
+    monkeypatch.setattr(affiliate_api, "list_managed_affiliates", fake_list)
+    response = client.get(
+        "/api/v1/admin/affiliate-management",
+        params={"search": "AFFILIATE10", "status": "approved", "limit": 25, "offset": 5},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["items"] == []
+    assert captured["search"] == "AFFILIATE10"
+    assert captured["status"] == "approved"
+    assert captured["limit"] == 25
+    assert captured["offset"] == 5
+
+
+def test_admin_affiliate_detail_passes_separate_referral_and_subscription_pagination(monkeypatch):
+    client = _client(affiliate_api.router)
+    creator_id = uuid4()
+    captured = {}
+
+    def fake_detail(**kwargs):
+        captured.update(kwargs)
+        return {"success": True, "affiliate": {"id": str(creator_id)}}
+
+    monkeypatch.setattr(affiliate_api, "get_managed_affiliate_detail", fake_detail)
+    response = client.get(
+        f"/api/v1/admin/affiliate-management/{creator_id}",
+        params={
+            "referrals_limit": 30,
+            "referrals_offset": 10,
+            "subscriptions_limit": 40,
+            "subscriptions_offset": 20,
+        },
+    )
+
+    assert response.status_code == 200
+    assert captured["creator_id"] == creator_id
+    assert captured["referrals_limit"] == 30
+    assert captured["referrals_offset"] == 10
+    assert captured["subscriptions_limit"] == 40
+    assert captured["subscriptions_offset"] == 20
+
+
+class _FakeQuery:
+    def __init__(self, paid_referrals):
+        self.paid_referrals = paid_referrals
+
+    def join(self, *args, **kwargs):
+        return self
+
+    def filter(self, *args, **kwargs):
+        return self
+
+    def scalar(self):
+        return self.paid_referrals
+
+    def first(self):
+        return None
+
+
+class _FakeDB:
+    def __init__(self, paid_referrals):
+        self.paid_referrals = paid_referrals
+        self.added = []
+
+    def query(self, *args, **kwargs):
+        return _FakeQuery(self.paid_referrals)
+
+    def add(self, value):
+        self.added.append(value)
+
+    def flush(self):
+        pass
+
+
+def test_paid_referral_milestones_award_only_reached_bonus_levels():
+    db = _FakeDB(201)
+    creator = SimpleNamespace(id=uuid4())
+
+    awarded = award_creator_milestone_bonuses(db, creator)
+
+    assert [item.milestone_count for item in awarded] == [50, 200]
+    assert [item.amount_zar for item in awarded] == [
+        CreatorMilestoneBonus.amount_zar.type.python_type("500.00"),
+        CreatorMilestoneBonus.amount_zar.type.python_type("2500.00"),
+    ] if False else [str(item.amount_zar) for item in awarded] == ["500.00", "2500.00"]
+    assert all(item.status == "available" for item in awarded)

@@ -116,7 +116,7 @@ class PlanDataResponse(BaseModel):
     code: str
     name: str
 
-    price_minor: int
+    price_minor: Decimal
     price_zar: str
     currency: str
 

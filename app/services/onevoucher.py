@@ -8,6 +8,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from uuid import UUID
 
 from cryptography.fernet import Fernet, InvalidToken
+from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -62,7 +63,7 @@ def _add_one_month(value: datetime) -> datetime:
 
 def _plan_amount_zar(plan: Plan) -> Decimal:
     try:
-        amount = (Decimal(str(plan.price_minor)) / Decimal("100")).quantize(CENT, rounding=ROUND_HALF_UP)
+        amount = (Decimal(str(plan.price_minor)) / Decimal("1000")).quantize(CENT, rounding=ROUND_HALF_UP)
     except Exception as exc:
         raise OneVoucherError("The selected plan has an invalid ZAR price.") from exc
     if not amount.is_finite() or amount <= 0:
@@ -103,18 +104,100 @@ def create_onevoucher_checkout(db: Session, account_id: UUID, plan_id: UUID, ide
             raise OneVoucherError("The selected plan was not found or is inactive.")
         amount = _plan_amount_zar(plan)
 
-        existing_subscription = db.query(Subscription).filter(
+        # The frontend may create a pending subscription request before it
+        # starts the selected payment provider's checkout. Reuse that unpaid
+        # request when it belongs to this plan and has no payment transaction.
+        # Only a real unresolved payment transaction should block another
+        # checkout; active subscriptions are deliberately not checked here.
+        pending_subscriptions = db.query(Subscription).filter(
             Subscription.account_id == account_id,
             Subscription.status == "pending",
-        ).order_by(Subscription.created_at.desc()).first()
-        if existing_subscription:
-            raise OneVoucherError("This account already has a pending subscription checkout. Complete or resolve it before starting another checkout.")
+            or_(
+                Subscription.provider.is_(None),
+                Subscription.provider.in_(("onevoucher", "paypal", "card2crypto")),
+            ),
+        ).order_by(Subscription.created_at.desc()).all()
 
-        subscription = Subscription(
-            account_id=account.id, plan_id=plan.id, status="pending",
-            provider="onevoucher", cancel_at_period_end=False,
-        )
-        db.add(subscription)
+        subscription = None
+        for pending_subscription in pending_subscriptions:
+            linked_transactions = db.query(PaymentTransaction).filter(
+                PaymentTransaction.subscription_id == pending_subscription.id,
+                PaymentTransaction.account_id == account_id,
+            ).all()
+
+            pending_payments = [
+                item for item in linked_transactions if item.status == "pending"
+            ]
+            processing_payments = [
+                item for item in linked_transactions if item.status == "processing"
+            ]
+
+            # A OneVoucher checkout has no external invoice or wallet until the
+            # PIN is submitted. It is therefore safe to reuse the same-plan
+            # checkout or cancel an abandoned one when the customer changes plan.
+            if pending_payments and not processing_payments and all(
+                item.provider == "onevoucher" for item in pending_payments
+            ):
+                if (
+                    pending_subscription.plan_id == plan.id
+                    and len(pending_payments) == 1
+                    and pending_payments[0].currency == "ZAR"
+                    and Decimal(str(pending_payments[0].amount)) == amount
+                ):
+                    existing_transaction = pending_payments[0]
+                    db.commit()
+                    return {
+                        "success": True,
+                        "message": "Existing 1Voucher checkout returned. Submit the 16-digit voucher PIN to activate your subscription.",
+                        "account_id": str(account.id),
+                        "subscription_id": str(pending_subscription.id),
+                        "transaction_id": str(existing_transaction.id),
+                        "amount": str(existing_transaction.amount),
+                        "currency": existing_transaction.currency,
+                        "payment_status": existing_transaction.status,
+                        "voucher_entry_required": True,
+                        "provider_mode": "manual_admin_verification",
+                    }
+
+                for pending_payment in pending_payments:
+                    pending_payment.status = "cancelled"
+                pending_subscription.status = "cancelled"
+                continue
+
+            if pending_payments or processing_payments:
+                raise OneVoucherError(
+                    "This account already has a pending subscription checkout. "
+                    "Complete or resolve it before starting another checkout."
+                )
+
+            # A completed transaction should never be attached to a pending
+            # subscription. Do not silently reuse or overwrite that record.
+            if any(item.status == "completed" for item in linked_transactions):
+                raise OneVoucherError(
+                    "A previous subscription payment needs administrator review "
+                    "before another checkout can be started."
+                )
+
+            # Failed/cancelled/refunded attempts are no longer live checkouts.
+            # A request with no transaction is only a pre-checkout placeholder.
+            pending_subscription.status = "cancelled"
+
+            if (
+                pending_subscription.plan_id == plan.id
+                and not linked_transactions
+                and subscription is None
+            ):
+                subscription = pending_subscription
+                subscription.status = "pending"
+                subscription.provider = "onevoucher"
+                subscription.cancel_at_period_end = False
+
+        if subscription is None:
+            subscription = Subscription(
+                account_id=account.id, plan_id=plan.id, status="pending",
+                provider="onevoucher", cancel_at_period_end=False,
+            )
+            db.add(subscription)
         db.flush()
         transaction = PaymentTransaction(
             account_id=account.id, subscription_id=subscription.id,

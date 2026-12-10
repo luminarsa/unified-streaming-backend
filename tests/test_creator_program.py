@@ -82,9 +82,9 @@ def test_creator_commission_uses_decimal_half_up_rounding():
 @pytest.mark.parametrize(
     ("minor_units", "expected_zar"),
     [
-        (10000, Decimal("100.00")),
-        (9900, Decimal("99.00")),
-        (14999, Decimal("149.99")),
+        (100000, Decimal("100.00")),
+        (99000, Decimal("99.00")),
+        (149990, Decimal("149.99")),
     ],
 )
 def test_plan_minor_units_convert_to_rand(minor_units, expected_zar):

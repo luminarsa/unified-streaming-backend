@@ -796,13 +796,17 @@ def get_account_subscription_management(
     # ---------------------------------------------
 
     def format_plan(plan, is_current_plan=False):
+        display_price = (
+            Decimal(str(plan.price_minor)) / Decimal("1000")
+        ).quantize(Decimal("0.01"))
 
         return {
             "id": str(plan.id),
             "category": plan.category,
             "code": plan.code,
             "name": plan.name,
-            "price_minor": int(plan.price_minor),
+            "price_minor": display_price,
+            "price_zar": f"R{display_price:.2f}",
             "currency": plan.currency,
             "paypal_price": (
                 float(plan.paypal_price)

@@ -1,6 +1,6 @@
 
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from uuid import UUID
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session
 from app.models.commercial import Plan, PlanEntitlement
 from app.models.platform_config import StreamingPlatform
 from app.schemas.plans import PlanCreateRequest
-from app.services.pricing import minor_units_to_major
 
 
 from app.models.commercial import (
@@ -50,7 +49,16 @@ def _get_plan(db: Session, plan_id: UUID) -> Plan:
     return plan
 
 
+def _plan_display_price(plan: Plan) -> Decimal:
+    """Format the stored ZAR plan amount for API responses (DB amount / 1000)."""
+    return (Decimal(str(plan.price_minor)) / Decimal("1000")).quantize(
+        Decimal("0.01"),
+        rounding=ROUND_HALF_UP,
+    )
+
+
 def _plan_data(db: Session, plan: Plan) -> dict:
+    display_price = _plan_display_price(plan)
     platforms = db.scalars(
         select(StreamingPlatform)
         .join(
@@ -78,10 +86,11 @@ def _plan_data(db: Session, plan: Plan) -> dict:
         "category": plan.category,
         "code": plan.code,
         "name": plan.name,
-        "price_minor": minor_units_to_major(plan.price_minor),
+        "price_minor": display_price,
+        "price_zar": f"R{display_price:.2f}",
         "currency": plan.currency,
         "paypal_price": plan.paypal_price,
-        "paypal_curreny": plan.paypal_currency,
+        "paypal_currency": plan.paypal_currency,
         "billing_interval": plan.billing_interval,
         "is_active": plan.is_active,
         "max_simultaneous_streams": plan.max_simultaneous_streams,
@@ -521,11 +530,8 @@ def create_plan(db: Session, payload: PlanCreateRequest) -> dict:
             "code": plan.code,
             "name": plan.name,
 
-            "price_minor": int(plan.price_minor),
-
-            "price_zar": (
-                f"R{Decimal(str(plan.price_minor)) / Decimal('100'):.2f}"
-            ),
+            "price_minor": _plan_display_price(plan),
+            "price_zar": f"R{_plan_display_price(plan):.2f}",
 
             "currency": plan.currency,
 
@@ -651,10 +657,8 @@ def admin_assign_plan_to_account(
         "plan_id": str(subscription.plan_id),
         "plan_code": plan.code,
         "plan_name": plan.name,
-        "plan_price_minor": int(plan.price_minor),
-        "plan_price_zar": (
-            f"R{int(plan.price_minor) / 100:.2f}"
-        ),
+        "plan_price_minor": _plan_display_price(plan),
+        "plan_price_zar": f"R{_plan_display_price(plan):.2f}",
         "status": subscription.status,
         "provider": subscription.provider,
         "current_period_start": (

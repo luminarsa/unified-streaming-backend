@@ -62,7 +62,7 @@ def _add_one_month(value: datetime) -> datetime:
 
 def _plan_amount_zar(plan: Plan) -> Decimal:
     try:
-        amount = (Decimal(str(plan.price_minor)) / Decimal("100")).quantize(CENT, rounding=ROUND_HALF_UP)
+        amount = (Decimal(str(plan.price_minor)) / Decimal("1000")).quantize(CENT, rounding=ROUND_HALF_UP)
     except Exception as exc:
         raise OneVoucherError("The selected plan has an invalid ZAR price.") from exc
     if not amount.is_finite() or amount <= 0:

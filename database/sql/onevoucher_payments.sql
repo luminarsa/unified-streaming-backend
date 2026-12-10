@@ -52,6 +52,42 @@ CREATE INDEX IF NOT EXISTS ix_onevoucher_payments_transaction_id ON onevoucher_p
 CREATE INDEX IF NOT EXISTS ix_onevoucher_payments_review_queue
     ON onevoucher_payments(admin_reviewed, created_at);
 
+-- Permanent voucher-use registry. Unlike onevoucher_payments, this table
+-- deliberately has no cascading foreign keys: a voucher remains blocked even
+-- if its original account, subscription, or payment record is later deleted.
+CREATE TABLE IF NOT EXISTS onevoucher_voucher_registry (
+    voucher_fingerprint VARCHAR(64) PRIMARY KEY,
+    first_account_id UUID,
+    first_subscription_id UUID,
+    first_payment_transaction_id UUID,
+    first_submitted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Preserve every fingerprint already collected by the existing submission
+-- table when upgrading an installation.
+INSERT INTO onevoucher_voucher_registry (
+    voucher_fingerprint,
+    first_account_id,
+    first_subscription_id,
+    first_payment_transaction_id,
+    first_submitted_at
+)
+SELECT
+    voucher_id,
+    account_id,
+    subscription_id,
+    payment_transaction_id,
+    created_at
+FROM onevoucher_payments
+ON CONFLICT (voucher_fingerprint) DO NOTHING;
+
+CREATE INDEX IF NOT EXISTS ix_onevoucher_voucher_registry_account_id
+    ON onevoucher_voucher_registry(first_account_id);
+CREATE INDEX IF NOT EXISTS ix_onevoucher_voucher_registry_subscription_id
+    ON onevoucher_voucher_registry(first_subscription_id);
+CREATE INDEX IF NOT EXISTS ix_onevoucher_voucher_registry_transaction_id
+    ON onevoucher_voucher_registry(first_payment_transaction_id);
+
 CREATE OR REPLACE FUNCTION set_onevoucher_payments_updated_at()
 RETURNS TRIGGER AS $$
 BEGIN

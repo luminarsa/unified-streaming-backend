@@ -12,6 +12,7 @@ from app.services.onevoucher import (
     _fingerprint_voucher_pin,
     _encrypt_voucher_pin,
     _decrypt_voucher_pin,
+    _is_retired_card2crypto_checkout,
 )
 
 
@@ -42,6 +43,33 @@ class OneVoucherFoundationTests(unittest.TestCase):
     def test_onevoucher_checkout_amount_uses_1000_divisor(self):
         plan = SimpleNamespace(price_minor=Decimal("69990"), currency="ZAR", billing_interval="Monthly")
         self.assertEqual(_plan_amount_zar(plan), Decimal("69.99"))
+
+
+    def test_unpaid_legacy_card2crypto_checkout_can_be_retired(self):
+        transaction = SimpleNamespace(id="tx-1", provider="card2crypto", status="pending")
+        payment = SimpleNamespace(status="pending")
+        self.assertTrue(_is_retired_card2crypto_checkout(
+            [transaction], [], [transaction], {"tx-1": payment}
+        ))
+
+    def test_card2crypto_checkout_with_paid_provider_record_is_not_retired(self):
+        transaction = SimpleNamespace(id="tx-1", provider="card2crypto", status="pending")
+        payment = SimpleNamespace(status="paid")
+        self.assertFalse(_is_retired_card2crypto_checkout(
+            [transaction], [], [transaction], {"tx-1": payment}
+        ))
+
+    def test_processing_card2crypto_transaction_is_not_retired(self):
+        transaction = SimpleNamespace(id="tx-1", provider="card2crypto", status="processing")
+        self.assertFalse(_is_retired_card2crypto_checkout(
+            [], [transaction], [transaction], {"tx-1": None}
+        ))
+
+    def test_non_card2crypto_pending_checkout_is_not_retired(self):
+        transaction = SimpleNamespace(id="tx-1", provider="paypal", status="pending")
+        self.assertFalse(_is_retired_card2crypto_checkout(
+            [transaction], [], [transaction], {}
+        ))
 
     def test_pin_is_encrypted_at_rest_and_decryptable(self):
         pin = "0011223344556677"

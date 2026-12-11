@@ -239,8 +239,9 @@ class CreatorMilestoneBonus(Base):
     creator_id = Column(UUID(as_uuid=True), ForeignKey("creator_profiles.id", ondelete="RESTRICT"), nullable=False, index=True)
     milestone_count = Column(Integer, nullable=False)
     amount_zar = Column(Numeric(12, 2), nullable=False)
-    status = Column(String(20), nullable=False, default="available", server_default="available")
+    status = Column(String(20), nullable=False, default="unclaimed", server_default="unclaimed")
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    claimed_at = Column(DateTime(timezone=True))
     paid_at = Column(DateTime(timezone=True))
     reversed_at = Column(DateTime(timezone=True))
     reversal_reason = Column(Text)
@@ -249,5 +250,5 @@ class CreatorMilestoneBonus(Base):
         UniqueConstraint("creator_id", "milestone_count", name="uq_creator_milestone_bonus"),
         CheckConstraint("milestone_count IN (50,200,500)", name="ck_creator_milestone_count"),
         CheckConstraint("amount_zar > 0", name="ck_creator_milestone_amount"),
-        CheckConstraint("status IN ('available','reserved','paid','offset','reversed')", name="ck_creator_milestone_status"),
+        CheckConstraint("status IN ('unclaimed','available','reserved','paid','offset','reversed','superseded')", name="ck_creator_milestone_status"),
     )

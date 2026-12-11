@@ -1,3 +1,4 @@
+from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -101,8 +102,10 @@ def test_admin_affiliate_detail_passes_separate_referral_and_subscription_pagina
 
 
 class _FakeQuery:
-    def __init__(self, paid_referrals):
+    def __init__(self, paid_referrals, claimed_bonus=0):
         self.paid_referrals = paid_referrals
+        self.claimed_bonus = claimed_bonus
+        self.query_number = 0
 
     def join(self, *args, **kwargs):
         return self
@@ -126,7 +129,9 @@ class _FakeDB:
         self.added = []
 
     def query(self, *args, **kwargs):
-        return _FakeQuery(self.paid_referrals)
+        self.query_number += 1
+        value = self.paid_referrals if self.query_number == 1 else self.claimed_bonus
+        return _FakeQuery(value)
 
     def add(self, value):
         self.added.append(value)
@@ -141,9 +146,21 @@ def test_paid_referral_milestones_award_only_reached_bonus_levels():
 
     awarded = award_creator_milestone_bonuses(db, creator)
 
-    assert [item.milestone_count for item in awarded] == [50, 200]
-    assert [str(item.amount_zar) for item in awarded] == ["500.00", "2500.00"]
-    assert [item.status for item in awarded] == ["superseded", "unclaimed"]
+    assert [item.milestone_count for item in awarded] == [200]
+    assert [str(item.amount_zar) for item in awarded] == ["2500.00"]
+    assert [item.status for item in awarded] == ["unclaimed"]
+
+
+def test_milestone_bonus_only_pays_difference_after_previous_claims():
+    db = _FakeDB(200, claimed_bonus=Decimal("500.00"))
+    creator = SimpleNamespace(id=uuid4())
+
+    awarded = award_creator_milestone_bonuses(db, creator)
+
+    assert len(awarded) == 1
+    assert awarded[0].milestone_count == 200
+    assert awarded[0].amount_zar == Decimal("2000.00")
+    assert awarded[0].status == "unclaimed"
 
 
 def test_affiliate_can_claim_milestone_bonus_once(monkeypatch):

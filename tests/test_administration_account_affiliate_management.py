@@ -116,6 +116,9 @@ class _FakeQuery:
     def first(self):
         return None
 
+    def update(self, values, synchronize_session=False):
+        return 0
+
 
 class _FakeDB:
     def __init__(self, paid_referrals):
@@ -140,4 +143,4 @@ def test_paid_referral_milestones_award_only_reached_bonus_levels():
 
     assert [item.milestone_count for item in awarded] == [50, 200]
     assert [str(item.amount_zar) for item in awarded] == ["500.00", "2500.00"]
-    assert all(item.status == "available" for item in awarded)
+    assert [item.status for item in awarded] == ["superseded", "unclaimed"]

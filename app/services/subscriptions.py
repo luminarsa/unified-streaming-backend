@@ -367,7 +367,7 @@ def get_account_entitlements(
 
     plan = db.get(Plan, subscription.plan_id)
 
-    if plan is None or not plan.is_active:
+    if plan is None:
         return {
             "has_subscription": False,
             "plan_id": None,

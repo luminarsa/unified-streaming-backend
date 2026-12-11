@@ -93,6 +93,7 @@ jobs:
           ).read_text(encoding="utf-8")
           admin_migration = Path("database/sql/administration_auth.sql").read_text(encoding="utf-8")
           onevoucher_migration = Path("database/sql/onevoucher_payments.sql").read_text(encoding="utf-8")
+          milestone_migration = Path("database/sql/creator_milestone_bonuses.sql").read_text(encoding="utf-8")
 
           with connection.cursor() as cursor:
               cursor.execute(baseline_sql)
@@ -100,6 +101,7 @@ jobs:
               cursor.execute(marketing_migration, prepare=False)
               cursor.execute(admin_migration, prepare=False)
               cursor.execute(onevoucher_migration, prepare=False)
+              cursor.execute(milestone_migration, prepare=False)
               connection.commit()
 
               # All migrations must be safe to rerun without duplicate objects.
@@ -107,6 +109,7 @@ jobs:
               cursor.execute(marketing_migration, prepare=False)
               cursor.execute(admin_migration, prepare=False)
               cursor.execute(onevoucher_migration, prepare=False)
+              cursor.execute(milestone_migration, prepare=False)
               connection.commit()
 
               cursor.execute(
@@ -127,6 +130,7 @@ jobs:
                       'creator_payout_profiles',
                       'creator_audit_logs',
                       'creator_application_marketing_channels',
+                      'creator_milestone_bonuses',
                       'admin_accounts',
                       'admin_sessions',
                       'admin_audit_logs',
@@ -149,6 +153,7 @@ jobs:
                   "creator_payout_profiles",
                   "creator_audit_logs",
                   "creator_application_marketing_channels",
+                  "creator_milestone_bonuses",
               }
               missing = expected_tables - creator_tables
               assert not missing, f"Missing creator/admin tables: {sorted(missing)}"
@@ -215,7 +220,14 @@ jobs:
           ).read_text(encoding="utf-8")
           admin_migration = Path("database/sql/administration_auth.sql").read_text(encoding="utf-8")
           onevoucher_migration = Path("database/sql/onevoucher_payments.sql").read_text(encoding="utf-8")
-          statements = parse_sql(migration) + parse_sql(marketing_migration) + parse_sql(admin_migration) + parse_sql(onevoucher_migration)
+          milestone_migration = Path("database/sql/creator_milestone_bonuses.sql").read_text(encoding="utf-8")
+          statements = (
+              parse_sql(migration)
+              + parse_sql(marketing_migration)
+              + parse_sql(admin_migration)
+              + parse_sql(onevoucher_migration)
+              + parse_sql(milestone_migration)
+          )
           assert statements, "Creator programme migrations contain no SQL statements."
           print(f"PostgreSQL parser accepted {len(statements)} statements.")
           PY

@@ -1,10 +1,12 @@
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.api.v1.dependencies import get_current_account_id
 from app.db.session import get_db
-from app.services.creator_program import apply_for_creator, creator_dashboard, save_creator_payout_details
+from app.services.creator_program import (apply_for_creator, claim_creator_milestone_bonus, creator_dashboard, save_creator_payout_details)
 
 router = APIRouter(prefix="/creators", tags=["Creator Programme"])
 
@@ -61,6 +63,24 @@ def get_creator_dashboard(
     db: Session = Depends(get_db),
 ):
     return {"success": True, "data": creator_dashboard(db, account_id)}
+
+
+@router.post("/bonuses/{bonus_id}/claim")
+def claim_creator_bonus(
+    bonus_id: UUID,
+    account_id: str = Depends(get_current_account_id),
+    db: Session = Depends(get_db),
+):
+    try:
+        result = claim_creator_milestone_bonus(db=db, account_id=account_id, bonus_id=bonus_id)
+        db.commit()
+        return {"success": True, "message": "Milestone bonus added to your available earnings.", "data": result}
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Unable to claim milestone bonus.")
 
 
 class CreatorPayoutDetailsRequest(BaseModel):

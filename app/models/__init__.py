@@ -49,6 +49,7 @@ from app.models.creator_program import (
     CreatorReferralCode,
     ReferralAttribution,
     CreatorCommissionLedger,
+    CreatorMilestoneBonus,
     CreatorBenefitPeriod,
     CreatorPayoutBatch,
     CreatorPayoutItem,

@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 from app.models.creator_program import (
     CreatorApplication, CreatorProfile, CreatorReferralCode,
-    ReferralAttribution, CreatorCommissionLedger, CreatorBenefitPeriod,
+    ReferralAttribution, CreatorCommissionLedger, CreatorMilestoneBonus, CreatorBenefitPeriod,
     CreatorAuditLog, CreatorPayoutProfile, CreatorPayoutBatch, CreatorPayoutItem, CreatorPayoutAllocation,
     CreatorApplicationMarketingChannel,
 )
@@ -123,8 +123,8 @@ def get_first_invoice_discount(db: Session, account_id, gross_amount, currency: 
     first_successful_payment = db.query(PaymentTransaction.id).filter(
         PaymentTransaction.account_id == account_id,
         PaymentTransaction.status == "completed",
-        PaymentTransaction.currency == "USD",
         PaymentTransaction.transaction_type.in_(("initial", "renewal")),
+        PaymentTransaction.subscription_id.isnot(None),
     ).first()
     if first_successful_payment:
         return Decimal(str(gross_amount)), Decimal("0.00"), attribution
@@ -347,6 +347,119 @@ def calculate_creator_commission(captured_amount, cycle_number: int):
     return rate, commission
 
 
+def award_creator_milestone_bonuses(db: Session, creator: CreatorProfile) -> list:
+    """Create the current milestone top-up, so lifetime claimed bonuses never exceed the highest reached tier."""
+    milestones = (
+        (50, Decimal("500.00")),
+        (200, Decimal("2500.00")),
+        (500, Decimal("7500.00")),
+    )
+    paid_referrals = db.query(
+        func.count(func.distinct(ReferralAttribution.referred_account_id))
+    ).join(
+        PaymentTransaction,
+        and_(
+            PaymentTransaction.account_id == ReferralAttribution.referred_account_id,
+            PaymentTransaction.status == "completed",
+            PaymentTransaction.transaction_type == "initial",
+            PaymentTransaction.subscription_id.isnot(None),
+        ),
+    ).filter(
+        ReferralAttribution.creator_id == creator.id,
+    ).scalar() or 0
+
+    reached = [(count, amount) for count, amount in milestones if paid_referrals >= count]
+    if not reached:
+        return []
+    milestone_count, target_total = reached[-1]
+
+    existing = db.query(CreatorMilestoneBonus).filter(
+        CreatorMilestoneBonus.creator_id == creator.id,
+        CreatorMilestoneBonus.milestone_count == milestone_count,
+    ).first()
+    if existing:
+        return []
+
+    # Only claimed/credited prior milestone amounts count toward the lifetime
+    # bonus target. Unclaimed lower tiers are replaced by the higher tier.
+    db.query(CreatorMilestoneBonus).filter(
+        CreatorMilestoneBonus.creator_id == creator.id,
+        CreatorMilestoneBonus.milestone_count < milestone_count,
+        CreatorMilestoneBonus.status == "unclaimed",
+    ).update({"status": "superseded"}, synchronize_session=False)
+    claimed_before = db.query(
+        func.coalesce(func.sum(CreatorMilestoneBonus.amount_zar), 0)
+    ).filter(
+        CreatorMilestoneBonus.creator_id == creator.id,
+        CreatorMilestoneBonus.milestone_count < milestone_count,
+        CreatorMilestoneBonus.status.in_(("available", "reserved", "paid", "offset")),
+    ).scalar() or Decimal('0.00')
+    bonus_amount = (target_total - Decimal(str(claimed_before))).quantize(Decimal('0.01'))
+    if bonus_amount <= 0:
+        return []
+
+    bonus = CreatorMilestoneBonus(
+        creator_id=creator.id,
+        milestone_count=milestone_count,
+        amount_zar=bonus_amount,
+        status="unclaimed",
+    )
+    db.add(bonus)
+    db.flush()
+    db.add(CreatorAuditLog(
+        creator_id=creator.id,
+        action="creator_milestone_bonus_awarded",
+        details={
+            "milestone_count": milestone_count,
+            "amount_zar": str(bonus_amount),
+            "lifetime_bonus_target_zar": str(target_total),
+            "previously_claimed_zar": str(Decimal(str(claimed_before))),
+            "paid_referral_count": int(paid_referrals),
+        },
+    ))
+    return [bonus]
+
+def claim_creator_milestone_bonus(db: Session, account_id, bonus_id):
+    """Move one eligible milestone reward into the affiliate available ZAR earnings."""
+    creator = db.query(CreatorProfile).filter(
+        CreatorProfile.account_id == account_id,
+    ).with_for_update().first()
+    if not creator:
+        raise HTTPException(status_code=404, detail="Affiliate profile was not found.")
+    if creator.status != "approved":
+        raise HTTPException(status_code=403, detail="Affiliate account is not eligible to claim bonuses.")
+
+    bonus = db.query(CreatorMilestoneBonus).filter(
+        CreatorMilestoneBonus.id == bonus_id,
+        CreatorMilestoneBonus.creator_id == creator.id,
+    ).with_for_update().first()
+    if not bonus:
+        raise HTTPException(status_code=404, detail="Milestone bonus was not found.")
+    if bonus.status != "unclaimed":
+        raise HTTPException(status_code=409, detail="This milestone bonus has already been claimed or is no longer claimable.")
+
+    bonus.status = "available"
+    bonus.claimed_at = datetime.now(timezone.utc)
+    db.add(CreatorAuditLog(
+        creator_id=creator.id,
+        account_id=account_id,
+        action="creator_milestone_bonus_claimed",
+        details={
+            "bonus_id": str(bonus.id),
+            "milestone_count": bonus.milestone_count,
+            "amount_zar": str(bonus.amount_zar),
+        },
+    ))
+    db.flush()
+    return {
+        "id": str(bonus.id),
+        "milestone_count": bonus.milestone_count,
+        "amount_zar": str(Decimal(str(bonus.amount_zar)).quantize(Decimal("0.01"))),
+        "currency": "ZAR",
+        "status": bonus.status,
+        "claimed_at": bonus.claimed_at.isoformat(),
+    }
+
 def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
     """Call only after a provider's payment has been verified; caller owns the transaction commit."""
     if (
@@ -366,9 +479,15 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
     if not attribution:
         return None
 
-    creator = db.query(CreatorProfile).filter(CreatorProfile.id == attribution.creator_id).first()
+    creator = db.query(CreatorProfile).filter(
+        CreatorProfile.id == attribution.creator_id
+    ).with_for_update().first()
     if not creator or creator.status != "approved":
         return None
+
+    # Milestone bonuses are independent of the three-cycle commission cap:
+    # every unique referred account's first successful paid subscription counts.
+    award_creator_milestone_bonuses(db, creator)
 
     existing = db.query(CreatorCommissionLedger).filter(
         CreatorCommissionLedger.payment_transaction_id == transaction.id
@@ -379,8 +498,8 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
     completed_count = db.query(func.count(PaymentTransaction.id)).filter(
         PaymentTransaction.account_id == transaction.account_id,
         PaymentTransaction.status == "completed",
-        PaymentTransaction.currency == "USD",
         PaymentTransaction.transaction_type.in_(("initial", "renewal")),
+        PaymentTransaction.subscription_id.isnot(None),
     ).scalar() or 0
 
     if completed_count < 1 or completed_count > 3:
@@ -391,16 +510,21 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
         Card2CryptoPayment.payment_transaction_id == transaction.id
     ).first()
 
-    # All subscription checkout transactions are USD. PayPal uses the
-    # verified invoice amount; Card2Crypto uses the actual received USD-pegged
-    # USDC/USDT amount. Never use the ZAR display price for commission math.
-    if (transaction.currency or "").upper() != "USD":
-        logger.error("Skipping creator commission for non-USD transaction %s (%s).", transaction.id, transaction.currency)
+    # Commissions support both USD card/PayPal captures and ZAR OneVoucher
+    # captures. Card2Crypto's verified received coin amount is used for USD;
+    # OneVoucher and PayPal use the verified transaction amount in its currency.
+    currency = (transaction.currency or "").upper()
+    if currency not in ("USD", "ZAR"):
+        logger.error(
+            "Skipping creator commission for unsupported transaction currency %s (%s).",
+            transaction.id,
+            transaction.currency,
+        )
         return None
 
     captured_value = (
         card_payment.value_coin
-        if card_payment and card_payment.value_coin is not None
+        if currency == "USD" and card_payment and card_payment.value_coin is not None
         else transaction.amount
     )
     captured = Decimal(str(captured_value)).quantize(Decimal("0.01"))
@@ -422,9 +546,9 @@ def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
         commission_rate=rate,
         captured_amount=captured,
         commission_amount=commission,
-        currency="USD",
-        fx_rate_to_zar=None,
-        commission_amount_zar=None,
+        currency=currency,
+        fx_rate_to_zar=Decimal("1.00000000") if currency == "ZAR" else None,
+        commission_amount_zar=commission if currency == "ZAR" else None,
         status="pending" if attribution.risk_flag else "available",
         description=f"Referral commission for payment cycle {completed_count}",
     )
@@ -844,7 +968,7 @@ def creator_dashboard(db: Session, account_id):
         ).filter(
             PaymentTransaction.account_id.in_(referral_account_ids),
             PaymentTransaction.status == "completed",
-            PaymentTransaction.currency == "USD",
+            PaymentTransaction.currency.in_(("USD", "ZAR")),
             PaymentTransaction.transaction_type.in_(("initial", "renewal")),
         ).order_by(
             PaymentTransaction.account_id.asc(),
@@ -855,7 +979,12 @@ def creator_dashboard(db: Session, account_id):
             PaymentTransaction.created_at.asc(),
         ).all()
 
+        paid_referral_account_ids = set()
         for transaction, card_payment in successful_payments:
+            paid_referral_account_ids.add(transaction.account_id)
+            successful_payment_count += 1
+            if transaction.currency != "USD":
+                continue
             captured_amount = (
                 card_payment.value_coin
                 if card_payment and card_payment.value_coin is not None
@@ -864,12 +993,9 @@ def creator_dashboard(db: Session, account_id):
             payment_amounts_by_account.setdefault(transaction.account_id, []).append(
                 captured_amount
             )
-
-        successful_payment_count = sum(
-            len(amounts) for amounts in payment_amounts_by_account.values()
-        )
-
-    paid_referral_count = len(payment_amounts_by_account)
+        paid_referral_count = len(paid_referral_account_ids)
+    else:
+        paid_referral_count = 0
     conversion_rate = (
         (Decimal(paid_referral_count) / Decimal(referral_count)) * Decimal("100")
         if referral_count
@@ -884,6 +1010,32 @@ def creator_dashboard(db: Session, account_id):
         CreatorCommissionLedger.creator_id == creator.id,
         CreatorCommissionLedger.status != "reversed",
     ).scalar() or 0
+
+    milestone_bonus_rows = db.query(CreatorMilestoneBonus).filter(
+        CreatorMilestoneBonus.creator_id == creator.id,
+    ).order_by(CreatorMilestoneBonus.milestone_count.asc()).all()
+    milestone_bonus_data = [
+        {
+            "id": str(bonus.id),
+            "milestone_count": bonus.milestone_count,
+            "amount_zar": str(Decimal(str(bonus.amount_zar)).quantize(Decimal("0.01"))),
+            "currency": "ZAR",
+            "status": bonus.status,
+            "claimable": bonus.status == "unclaimed",
+            "claimed_at": bonus.claimed_at.isoformat() if bonus.claimed_at else None,
+            "created_at": bonus.created_at.isoformat() if bonus.created_at else None,
+        }
+        for bonus in milestone_bonus_rows
+    ]
+    unclaimed_bonus_zar = sum(
+        (Decimal(str(bonus.amount_zar)) for bonus in milestone_bonus_rows if bonus.status == "unclaimed"),
+        Decimal("0.00"),
+    )
+    available_bonus_zar = sum(
+        (Decimal(str(bonus.amount_zar)) for bonus in milestone_bonus_rows if bonus.status == "available"),
+        Decimal("0.00"),
+    )
+
 
     payout_profile = db.query(CreatorPayoutProfile).filter(
         CreatorPayoutProfile.creator_id == creator.id
@@ -954,6 +1106,8 @@ def creator_dashboard(db: Session, account_id):
             "projected_commission_usd": str(projected_usd),
             "projected_commission_currency": "USD",
             "reserved_payout_zar": str(reserved_zar),
+            "unclaimed_milestone_bonus_zar": str(unclaimed_bonus_zar.quantize(Decimal("0.01"))),
+            "available_milestone_bonus_zar": str(available_bonus_zar.quantize(Decimal("0.01"))),
             "paid_out_zar": str(paid_zar),
             "recovery_balance_zar": str(creator.debt_balance_zar or Decimal("0.00")),
             "projection_method": (
@@ -976,6 +1130,7 @@ def creator_dashboard(db: Session, account_id):
         },
         "payout": payout_data,
         "recent_commissions": recent_commission_data,
+        "milestone_bonuses": milestone_bonus_data,
         "recent_payouts": recent_payout_data,
         "benefit_period": benefit_period_data,
     }
@@ -1006,7 +1161,7 @@ def prepare_weekly_payout_batch(
     period_end,
     usd_to_zar_rate: Decimal,
 ):
-    """Convert available USD commissions to ZAR at the payout batch FX snapshot."""
+    """Convert USD commissions and include available ZAR milestone bonuses in one payout."""
     from app.models.creator_program import (
         CreatorPayoutBatch,
         CreatorPayoutItem,
@@ -1042,42 +1197,55 @@ def prepare_weekly_payout_batch(
     ).all()
 
     for creator in creators:
-        entries = db.query(CreatorCommissionLedger).filter(
+        commissions = db.query(CreatorCommissionLedger).filter(
             CreatorCommissionLedger.creator_id == creator.id,
             CreatorCommissionLedger.status == "available",
-            CreatorCommissionLedger.currency == "USD",
+            CreatorCommissionLedger.currency.in_(("USD", "ZAR")),
+        ).with_for_update(skip_locked=True).all()
+        bonuses = db.query(CreatorMilestoneBonus).filter(
+            CreatorMilestoneBonus.creator_id == creator.id,
+            CreatorMilestoneBonus.status == "available",
         ).with_for_update(skip_locked=True).all()
 
         payout_profile = db.query(CreatorPayoutProfile).filter(
             CreatorPayoutProfile.creator_id == creator.id
         ).first()
-        if not entries or not payout_profile:
+        if (not commissions and not bonuses) or not payout_profile:
             continue
 
-        converted_entries = []
+        components = []
         total_zar = Decimal("0.00")
-        for entry in entries:
-            entry_usd = Decimal(str(entry.commission_amount)).quantize(Decimal("0.01"))
-            entry_zar = (entry_usd * fx_rate).quantize(
-                Decimal("0.01"),
-                rounding=ROUND_HALF_UP,
-            )
-            entry.fx_rate_to_zar = fx_rate
-            entry.commission_amount_zar = entry_zar
-            converted_entries.append((entry, entry_zar))
+        for entry in commissions:
+            entry_amount = Decimal(str(entry.commission_amount)).quantize(Decimal("0.01"))
+            if entry.currency == "USD":
+                entry_zar = (entry_amount * fx_rate).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+                entry.fx_rate_to_zar = fx_rate
+                entry.commission_amount_zar = entry_zar
+            else:
+                entry_zar = entry_amount
+                entry.fx_rate_to_zar = Decimal("1.00000000")
+                entry.commission_amount_zar = entry_zar
+            components.append(("commission", entry, entry_zar))
             total_zar += entry_zar
+
+        for bonus in bonuses:
+            bonus_zar = Decimal(str(bonus.amount_zar)).quantize(Decimal("0.01"))
+            components.append(("bonus", bonus, bonus_zar))
+            total_zar += bonus_zar
 
         total_zar = total_zar.quantize(Decimal("0.01"))
         debt = Decimal(str(creator.debt_balance_zar or 0)).quantize(Decimal("0.01"))
         if (total_zar - debt).quantize(Decimal("0.01")) < Decimal("100.00"):
-            for entry, _ in converted_entries:
+            for entry in commissions:
                 entry.fx_rate_to_zar = None
                 entry.commission_amount_zar = None
             continue
 
         remaining_debt = debt
         allocations = []
-        for entry, entry_amount in converted_entries:
+        for component_type, entry, entry_amount in components:
             if entry_amount <= 0:
                 continue
             if remaining_debt >= entry_amount:
@@ -1088,19 +1256,21 @@ def prepare_weekly_payout_batch(
             net_allocation = (entry_amount - remaining_debt).quantize(Decimal("0.01"))
             remaining_debt = Decimal("0.00")
             entry.status = "reserved"
-            allocations.append((entry, net_allocation))
+            allocations.append((component_type, entry, net_allocation))
 
         actual_payout_total = sum(
-            (amount for _, amount in allocations),
+            (amount for _, _, amount in allocations),
             Decimal("0.00"),
         ).quantize(Decimal("0.01"))
 
         if actual_payout_total < Decimal("100.00"):
             creator.debt_balance_zar = debt
-            for entry, _ in converted_entries:
+            for entry in commissions:
                 entry.status = "available"
                 entry.fx_rate_to_zar = None
                 entry.commission_amount_zar = None
+            for bonus in bonuses:
+                bonus.status = "available"
             continue
 
         creator.debt_balance_zar = remaining_debt
@@ -1115,10 +1285,11 @@ def prepare_weekly_payout_batch(
         db.add(item)
         db.flush()
 
-        for entry, allocation_amount in allocations:
+        for component_type, entry, allocation_amount in allocations:
             db.add(CreatorPayoutAllocation(
                 payout_item_id=item.id,
-                commission_entry_id=entry.id,
+                commission_entry_id=entry.id if component_type == "commission" else None,
+                bonus_entry_id=entry.id if component_type == "bonus" else None,
                 amount=allocation_amount,
             ))
 
@@ -1146,11 +1317,19 @@ def mark_creator_payout_paid(db: Session, payout_item_id, payout_method: str, pa
         CreatorPayoutAllocation.payout_item_id == item.id
     ).all()
     for allocation in allocations:
-        entry = db.query(CreatorCommissionLedger).filter(
-            CreatorCommissionLedger.id == allocation.commission_entry_id
-        ).with_for_update().first()
-        if entry and entry.status == "reserved":
-            entry.status = "paid"
+        if allocation.commission_entry_id:
+            entry = db.query(CreatorCommissionLedger).filter(
+                CreatorCommissionLedger.id == allocation.commission_entry_id
+            ).with_for_update().first()
+            if entry and entry.status == "reserved":
+                entry.status = "paid"
+        elif allocation.bonus_entry_id:
+            bonus = db.query(CreatorMilestoneBonus).filter(
+                CreatorMilestoneBonus.id == allocation.bonus_entry_id
+            ).with_for_update().first()
+            if bonus and bonus.status == "reserved":
+                bonus.status = "paid"
+                bonus.paid_at = datetime.now(timezone.utc)
 
     item.status = "paid"
     item.payout_method = payout_method

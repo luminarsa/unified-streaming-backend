@@ -279,7 +279,12 @@ def test_verified_payment_commission_is_linked_to_registration_attribution(
     paid_cycle_count,
     expected_rate,
     expected_commission,
+    monkeypatch,
 ):
+    monkeypatch.setattr(
+        "app.services.creator_program.award_creator_milestone_bonuses",
+        lambda *args, **kwargs: [],
+    )
     account_id = uuid4()
     creator_id = uuid4()
     attribution_id = uuid4()
@@ -327,7 +332,11 @@ def test_verified_payment_commission_is_linked_to_registration_attribution(
     db.add.assert_called_once_with(result)
 
 
-def test_creator_commission_is_not_created_after_third_paid_subscription_cycle():
+def test_creator_commission_is_not_created_after_third_paid_subscription_cycle(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.creator_program.award_creator_milestone_bonuses",
+        lambda *args, **kwargs: [],
+    )
     attribution = SimpleNamespace(
         id=uuid4(),
         creator_id=uuid4(),
@@ -375,7 +384,11 @@ def test_creator_commission_is_not_created_for_unpaid_or_addon_transactions():
 
 
 
-def test_card2crypto_commission_uses_actual_received_stablecoin_amount():
+def test_card2crypto_commission_uses_actual_received_stablecoin_amount(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.creator_program.award_creator_milestone_bonuses",
+        lambda *args, **kwargs: [],
+    )
     attribution = SimpleNamespace(
         id=uuid4(),
         creator_id=uuid4(),
@@ -407,6 +420,48 @@ def test_card2crypto_commission_uses_actual_received_stablecoin_amount():
     assert result.captured_amount == Decimal("9.00")
     assert result.commission_amount == Decimal("1.80")
     assert result.commission_rate == Decimal("0.20")
+
+
+
+def test_onevoucher_zar_payment_creates_commission_in_zar(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.creator_program.award_creator_milestone_bonuses",
+        lambda *args, **kwargs: [],
+    )
+    attribution = SimpleNamespace(
+        id=uuid4(),
+        creator_id=uuid4(),
+        risk_flag=False,
+    )
+    creator = SimpleNamespace(id=attribution.creator_id, status="approved")
+    transaction = SimpleNamespace(
+        id=uuid4(),
+        account_id=uuid4(),
+        subscription_id=uuid4(),
+        transaction_type="initial",
+        status="completed",
+        currency="ZAR",
+        amount=Decimal("99.00"),
+    )
+
+    db = MagicMock()
+    db.query.side_effect = [
+        _mock_query(first=attribution),
+        _mock_query(first=creator),
+        _mock_query(first=None),
+        _mock_query(scalar=1),
+        _mock_query(first=None),
+    ]
+
+    result = accrue_creator_commission(db, transaction)
+
+    assert result is not None
+    assert result.currency == "ZAR"
+    assert result.captured_amount == Decimal("99.00")
+    assert result.commission_rate == Decimal("0.20")
+    assert result.commission_amount == Decimal("19.80")
+    assert result.commission_amount_zar == Decimal("19.80")
+
 
 
 def test_creator_dashboard_returns_application_details_before_approval():

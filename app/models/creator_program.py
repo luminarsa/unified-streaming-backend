@@ -163,8 +163,17 @@ class CreatorPayoutAllocation(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     payout_item_id = Column(UUID(as_uuid=True), ForeignKey("creator_payout_items.id", ondelete="CASCADE"), nullable=False, index=True)
-    commission_entry_id = Column(UUID(as_uuid=True), ForeignKey("creator_commission_ledger.id", ondelete="RESTRICT"), nullable=False, unique=True)
+    commission_entry_id = Column(UUID(as_uuid=True), ForeignKey("creator_commission_ledger.id", ondelete="RESTRICT"), nullable=True, unique=True)
+    bonus_entry_id = Column(UUID(as_uuid=True), ForeignKey("creator_milestone_bonuses.id", ondelete="RESTRICT"), nullable=True, unique=True)
     amount = Column(Numeric(12, 2), nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(
+            "(commission_entry_id IS NOT NULL AND bonus_entry_id IS NULL) OR "
+            "(commission_entry_id IS NULL AND bonus_entry_id IS NOT NULL)",
+            name="ck_creator_payout_allocation_one_source",
+        ),
+    )
 
 
 class CreatorAuditLog(Base):
@@ -218,4 +227,28 @@ class CreatorApplicationMarketingChannel(Base):
             name="ck_creator_application_marketing_platform",
         ),
         CheckConstraint("followers >= 0", name="ck_creator_application_marketing_followers"),
+    )
+
+
+class CreatorMilestoneBonus(Base):
+    """One-time ZAR cash bonus awarded when an affiliate reaches a paid-referral milestone."""
+
+    __tablename__ = "creator_milestone_bonuses"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    creator_id = Column(UUID(as_uuid=True), ForeignKey("creator_profiles.id", ondelete="RESTRICT"), nullable=False, index=True)
+    milestone_count = Column(Integer, nullable=False)
+    amount_zar = Column(Numeric(12, 2), nullable=False)
+    status = Column(String(20), nullable=False, default="unclaimed", server_default="unclaimed")
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    claimed_at = Column(DateTime(timezone=True))
+    paid_at = Column(DateTime(timezone=True))
+    reversed_at = Column(DateTime(timezone=True))
+    reversal_reason = Column(Text)
+
+    __table_args__ = (
+        UniqueConstraint("creator_id", "milestone_count", name="uq_creator_milestone_bonus"),
+        CheckConstraint("milestone_count IN (50,200,500)", name="ck_creator_milestone_count"),
+        CheckConstraint("amount_zar > 0", name="ck_creator_milestone_amount"),
+        CheckConstraint("status IN ('unclaimed','available','reserved','paid','offset','reversed','superseded')", name="ck_creator_milestone_status"),
     )

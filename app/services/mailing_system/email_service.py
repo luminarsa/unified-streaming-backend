@@ -26,7 +26,7 @@ def _sender_registry() -> dict:
     return {
         "verification": {
             "label": "Verification",
-            "email": os.getenv("MAIL_SENDER_VERIFICATION_EMAIL") or MAIL_FROM_EMAIL,
+            "email": os.getenv("MAIL_SENDER_VERIFICATION_EMAIL") or os.getenv("MAIL_FROM_EMAIL"),
             "name": os.getenv("MAIL_SENDER_VERIFICATION_NAME") or MAIL_FROM_NAME or "Lumina",
         },
         "marketing": {

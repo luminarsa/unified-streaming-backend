@@ -378,11 +378,17 @@ def award_creator_milestone_bonuses(db: Session, creator: CreatorProfile) -> lis
         ).first()
         if existing:
             continue
+        # A higher milestone replaces any lower reward that has not been claimed.
+        db.query(CreatorMilestoneBonus).filter(
+            CreatorMilestoneBonus.creator_id == creator.id,
+            CreatorMilestoneBonus.milestone_count < milestone_count,
+            CreatorMilestoneBonus.status == "unclaimed",
+        ).update({"status": "superseded"}, synchronize_session=False)
         bonus = CreatorMilestoneBonus(
             creator_id=creator.id,
             milestone_count=milestone_count,
             amount_zar=amount_zar,
-            status="available",
+            status="unclaimed",
         )
         db.add(bonus)
         db.flush()
@@ -398,6 +404,48 @@ def award_creator_milestone_bonuses(db: Session, creator: CreatorProfile) -> lis
         awarded.append(bonus)
     return awarded
 
+
+
+def claim_creator_milestone_bonus(db: Session, account_id, bonus_id):
+    """Move one eligible milestone reward into the affiliate available ZAR earnings."""
+    creator = db.query(CreatorProfile).filter(
+        CreatorProfile.account_id == account_id,
+    ).with_for_update().first()
+    if not creator:
+        raise HTTPException(status_code=404, detail="Affiliate profile was not found.")
+    if creator.status != "approved":
+        raise HTTPException(status_code=403, detail="Affiliate account is not eligible to claim bonuses.")
+
+    bonus = db.query(CreatorMilestoneBonus).filter(
+        CreatorMilestoneBonus.id == bonus_id,
+        CreatorMilestoneBonus.creator_id == creator.id,
+    ).with_for_update().first()
+    if not bonus:
+        raise HTTPException(status_code=404, detail="Milestone bonus was not found.")
+    if bonus.status != "unclaimed":
+        raise HTTPException(status_code=409, detail="This milestone bonus has already been claimed or is no longer claimable.")
+
+    bonus.status = "available"
+    bonus.claimed_at = datetime.now(timezone.utc)
+    db.add(CreatorAuditLog(
+        creator_id=creator.id,
+        account_id=account_id,
+        action="creator_milestone_bonus_claimed",
+        details={
+            "bonus_id": str(bonus.id),
+            "milestone_count": bonus.milestone_count,
+            "amount_zar": str(bonus.amount_zar),
+        },
+    ))
+    db.flush()
+    return {
+        "id": str(bonus.id),
+        "milestone_count": bonus.milestone_count,
+        "amount_zar": str(Decimal(str(bonus.amount_zar)).quantize(Decimal("0.01"))),
+        "currency": "ZAR",
+        "status": bonus.status,
+        "claimed_at": bonus.claimed_at.isoformat(),
+    }
 
 def accrue_creator_commission(db: Session, transaction: PaymentTransaction):
     """Call only after a provider's payment has been verified; caller owns the transaction commit."""

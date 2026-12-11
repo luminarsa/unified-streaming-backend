@@ -219,7 +219,15 @@ def get_managed_affiliate_detail(
     ).order_by(CreatorMilestoneBonus.milestone_count.asc()).all()
     bonus_by_milestone = {bonus.milestone_count: bonus for bonus in bonuses}
     bonuses_earned_zar = sum(
-        (Decimal(str(bonus.amount_zar)) for bonus in bonuses if bonus.status != "reversed"),
+        (Decimal(str(bonus.amount_zar)) for bonus in bonuses if bonus.status in ("available", "reserved", "paid", "offset")),
+        Decimal("0.00"),
+    )
+    unclaimed_bonuses_zar = sum(
+        (Decimal(str(bonus.amount_zar)) for bonus in bonuses if bonus.status == "unclaimed"),
+        Decimal("0.00"),
+    )
+    available_bonuses_zar = sum(
+        (Decimal(str(bonus.amount_zar)) for bonus in bonuses if bonus.status == "available"),
         Decimal("0.00"),
     )
     withdrawn_zar = db.query(
@@ -292,6 +300,14 @@ def get_managed_affiliate_detail(
                 "amount": str(bonuses_earned_zar.quantize(Decimal("0.01"))),
                 "currency": "ZAR",
             },
+            "unclaimed_bonuses": {
+                "amount": str(unclaimed_bonuses_zar.quantize(Decimal("0.01"))),
+                "currency": "ZAR",
+            },
+            "available_bonuses": {
+                "amount": str(available_bonuses_zar.quantize(Decimal("0.01"))),
+                "currency": "ZAR",
+            },
             "total_withdrawn": {
                 "amount": str(Decimal(str(withdrawn_zar)).quantize(Decimal("0.01"))),
                 "currency": "ZAR",
@@ -304,6 +320,9 @@ def get_managed_affiliate_detail(
                 "reached": int(paid_referrals) >= milestone_count,
                 "awarded": milestone_count in bonus_by_milestone,
                 "status": bonus_by_milestone[milestone_count].status if milestone_count in bonus_by_milestone else None,
+                "claimable": milestone_count in bonus_by_milestone and bonus_by_milestone[milestone_count].status == "unclaimed",
+                "claimed_at": bonus_by_milestone[milestone_count].claimed_at.isoformat()
+                    if milestone_count in bonus_by_milestone and bonus_by_milestone[milestone_count].claimed_at else None,
                 "awarded_at": bonus_by_milestone[milestone_count].created_at.isoformat()
                     if milestone_count in bonus_by_milestone and bonus_by_milestone[milestone_count].created_at else None,
             }

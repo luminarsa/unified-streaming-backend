@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -65,14 +67,12 @@ def get_creator_dashboard(
 
 @router.post("/bonuses/{bonus_id}/claim")
 def claim_creator_bonus(
-    bonus_id: str,
+    bonus_id: UUID,
     account_id: str = Depends(get_current_account_id),
     db: Session = Depends(get_db),
 ):
-    from uuid import UUID
-
     try:
-        result = claim_creator_milestone_bonus(db=db, account_id=account_id, bonus_id=UUID(bonus_id))
+        result = claim_creator_milestone_bonus(db=db, account_id=account_id, bonus_id=bonus_id)
         db.commit()
         return {"success": True, "message": "Milestone bonus added to your available earnings.", "data": result}
     except HTTPException:

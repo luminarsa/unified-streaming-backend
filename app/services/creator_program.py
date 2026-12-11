@@ -384,6 +384,9 @@ def award_creator_milestone_bonuses(db: Session, creator: CreatorProfile) -> lis
             CreatorMilestoneBonus.milestone_count < milestone_count,
             CreatorMilestoneBonus.status == "unclaimed",
         ).update({"status": "superseded"}, synchronize_session=False)
+        for earlier_bonus in awarded:
+            if earlier_bonus.milestone_count < milestone_count and earlier_bonus.status == "unclaimed":
+                earlier_bonus.status = "superseded"
         bonus = CreatorMilestoneBonus(
             creator_id=creator.id,
             milestone_count=milestone_count,

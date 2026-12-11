@@ -162,6 +162,17 @@ def test_milestone_bonus_only_pays_difference_after_previous_claims():
     assert awarded[0].amount_zar == Decimal("2000.00")
     assert awarded[0].status == "unclaimed"
 
+def test_five_hundred_referral_milestone_pays_only_remaining_lifetime_target():
+    db = _FakeDB(500, claimed_bonus=Decimal("2500.00"))
+    creator = SimpleNamespace(id=uuid4())
+
+    awarded = award_creator_milestone_bonuses(db, creator)
+
+    assert len(awarded) == 1
+    assert awarded[0].milestone_count == 500
+    assert awarded[0].amount_zar == Decimal("5000.00")
+    assert awarded[0].status == "unclaimed"
+
 
 def test_affiliate_can_claim_milestone_bonus_once(monkeypatch):
     from app.api.v1 import creators as creator_api

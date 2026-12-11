@@ -144,3 +144,32 @@ def test_paid_referral_milestones_award_only_reached_bonus_levels():
     assert [item.milestone_count for item in awarded] == [50, 200]
     assert [str(item.amount_zar) for item in awarded] == ["500.00", "2500.00"]
     assert [item.status for item in awarded] == ["superseded", "unclaimed"]
+
+
+def test_affiliate_can_claim_milestone_bonus_once(monkeypatch):
+    from app.api.v1 import creators as creator_api
+    from app.api.v1.dependencies import get_current_account_id
+
+    app = FastAPI()
+    app.include_router(creator_api.router, prefix="/api/v1")
+    app.dependency_overrides[get_current_account_id] = lambda: str(uuid4())
+    app.dependency_overrides[get_db] = lambda: object()
+    bonus_id = uuid4()
+    monkeypatch.setattr(
+        creator_api,
+        "claim_creator_milestone_bonus",
+        lambda **kwargs: {
+            "id": str(bonus_id),
+            "milestone_count": 50,
+            "amount_zar": "500.00",
+            "currency": "ZAR",
+            "status": "available",
+            "claimed_at": "2026-12-11T00:00:00+00:00",
+        },
+    )
+
+    response = TestClient(app).post(f"/api/v1/creators/bonuses/{bonus_id}/claim")
+
+    assert response.status_code == 200
+    assert response.json()["data"]["amount_zar"] == "500.00"
+    assert response.json()["data"]["status"] == "available"

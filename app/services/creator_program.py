@@ -348,12 +348,12 @@ def calculate_creator_commission(captured_amount, cycle_number: int):
 
 
 def award_creator_milestone_bonuses(db: Session, creator: CreatorProfile) -> list:
-    """Award each one-time milestone after counting unique referred accounts with a paid initial subscription."""
-    milestones = {
-        50: Decimal("500.00"),
-        200: Decimal("2500.00"),
-        500: Decimal("7500.00"),
-    }
+    """Create the current milestone top-up, so lifetime claimed bonuses never exceed the highest reached tier."""
+    milestones = (
+        (50, Decimal("500.00")),
+        (200, Decimal("2500.00")),
+        (500, Decimal("7500.00")),
+    )
     paid_referrals = db.query(
         func.count(func.distinct(ReferralAttribution.referred_account_id))
     ).join(
@@ -368,46 +368,56 @@ def award_creator_milestone_bonuses(db: Session, creator: CreatorProfile) -> lis
         ReferralAttribution.creator_id == creator.id,
     ).scalar() or 0
 
-    awarded = []
-    for milestone_count, amount_zar in milestones.items():
-        if paid_referrals < milestone_count:
-            continue
-        existing = db.query(CreatorMilestoneBonus.id).filter(
-            CreatorMilestoneBonus.creator_id == creator.id,
-            CreatorMilestoneBonus.milestone_count == milestone_count,
-        ).first()
-        if existing:
-            continue
-        # A higher milestone replaces any lower reward that has not been claimed.
-        db.query(CreatorMilestoneBonus).filter(
-            CreatorMilestoneBonus.creator_id == creator.id,
-            CreatorMilestoneBonus.milestone_count < milestone_count,
-            CreatorMilestoneBonus.status == "unclaimed",
-        ).update({"status": "superseded"}, synchronize_session=False)
-        for earlier_bonus in awarded:
-            if earlier_bonus.milestone_count < milestone_count and earlier_bonus.status == "unclaimed":
-                earlier_bonus.status = "superseded"
-        bonus = CreatorMilestoneBonus(
-            creator_id=creator.id,
-            milestone_count=milestone_count,
-            amount_zar=amount_zar,
-            status="unclaimed",
-        )
-        db.add(bonus)
-        db.flush()
-        db.add(CreatorAuditLog(
-            creator_id=creator.id,
-            action="creator_milestone_bonus_awarded",
-            details={
-                "milestone_count": milestone_count,
-                "amount_zar": str(amount_zar),
-                "paid_referral_count": int(paid_referrals),
-            },
-        ))
-        awarded.append(bonus)
-    return awarded
+    reached = [(count, amount) for count, amount in milestones if paid_referrals >= count]
+    if not reached:
+        return []
+    milestone_count, target_total = reached[-1]
 
+    existing = db.query(CreatorMilestoneBonus).filter(
+        CreatorMilestoneBonus.creator_id == creator.id,
+        CreatorMilestoneBonus.milestone_count == milestone_count,
+    ).first()
+    if existing:
+        return []
 
+    # Only claimed/credited prior milestone amounts count toward the lifetime
+    # bonus target. Unclaimed lower tiers are replaced by the higher tier.
+    db.query(CreatorMilestoneBonus).filter(
+        CreatorMilestoneBonus.creator_id == creator.id,
+        CreatorMilestoneBonus.milestone_count < milestone_count,
+        CreatorMilestoneBonus.status == "unclaimed",
+    ).update({"status": "superseded"}, synchronize_session=False)
+    claimed_before = db.query(
+        func.coalesce(func.sum(CreatorMilestoneBonus.amount_zar), 0)
+    ).filter(
+        CreatorMilestoneBonus.creator_id == creator.id,
+        CreatorMilestoneBonus.milestone_count < milestone_count,
+        CreatorMilestoneBonus.status.in_(("available", "reserved", "paid", "offset")),
+    ).scalar() or Decimal('0.00')
+    bonus_amount = (target_total - Decimal(str(claimed_before))).quantize(Decimal('0.01'))
+    if bonus_amount <= 0:
+        return []
+
+    bonus = CreatorMilestoneBonus(
+        creator_id=creator.id,
+        milestone_count=milestone_count,
+        amount_zar=bonus_amount,
+        status="unclaimed",
+    )
+    db.add(bonus)
+    db.flush()
+    db.add(CreatorAuditLog(
+        creator_id=creator.id,
+        action="creator_milestone_bonus_awarded",
+        details={
+            "milestone_count": milestone_count,
+            "amount_zar": str(bonus_amount),
+            "lifetime_bonus_target_zar": str(target_total),
+            "previously_claimed_zar": str(Decimal(str(claimed_before))),
+            "paid_referral_count": int(paid_referrals),
+        },
+    ))
+    return [bonus]
 
 def claim_creator_milestone_bonus(db: Session, account_id, bonus_id):
     """Move one eligible milestone reward into the affiliate available ZAR earnings."""

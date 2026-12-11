@@ -9,9 +9,10 @@ CREATE TABLE IF NOT EXISTS creator_milestone_bonuses (
     milestone_count INTEGER NOT NULL
         CHECK (milestone_count IN (50, 200, 500)),
     amount_zar NUMERIC(12,2) NOT NULL CHECK (amount_zar > 0),
-    status VARCHAR(20) NOT NULL DEFAULT 'available'
-        CHECK (status IN ('available', 'reserved', 'paid', 'offset', 'reversed')),
+    status VARCHAR(20) NOT NULL DEFAULT 'unclaimed'
+        CHECK (status IN ('unclaimed', 'available', 'reserved', 'paid', 'offset', 'reversed', 'superseded')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    claimed_at TIMESTAMPTZ,
     paid_at TIMESTAMPTZ,
     reversed_at TIMESTAMPTZ,
     reversal_reason TEXT,

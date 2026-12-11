@@ -18,6 +18,12 @@ from app.models.platform_config import (
     SliderDefinition,
     PlatformNavigationItem,
     PlatformLiveChannel,
+    SliderCuratedTitle,
+    SliderKeyword,
+    SliderCollection,
+    SliderCompany,
+    SliderNetwork,
+    SliderExcludedTitle,
 )
 
 
@@ -317,3 +323,89 @@ def reorder_platform_slider(
     db.commit()
     db.refresh(slider)
     return _serialize(slider)
+
+
+@router.patch("/platforms/{platform_id}")
+def update_platform_management_details(
+    platform_id: UUID,
+    payload: dict,
+    db: Session = Depends(get_db),
+):
+    platform = _platform_or_404(db, platform_id)
+    allowed = {
+        "name", "slug", "description", "logo_url", "icon",
+        "supports_movies", "supports_tv_shows", "supports_live_tv",
+        "display_order",
+    }
+    unknown = set(payload) - allowed
+    if unknown or not payload:
+        raise HTTPException(
+            status_code=422,
+            detail="Supply one or more supported platform fields only.",
+        )
+    for field, value in payload.items():
+        setattr(platform, field, value)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="A platform with this name or slug already exists.")
+    db.refresh(platform)
+    return _serialize(platform)
+
+
+@router.patch("/platforms/{platform_id}/status")
+def set_platform_management_status(
+    platform_id: UUID,
+    payload: dict,
+    db: Session = Depends(get_db),
+):
+    if set(payload) != {"is_active"} or not isinstance(payload["is_active"], bool):
+        raise HTTPException(status_code=422, detail="Supply is_active as true or false.")
+    platform = _platform_or_404(db, platform_id)
+    platform.is_active = payload["is_active"]
+    db.commit()
+    db.refresh(platform)
+    return _serialize(platform)
+
+
+@router.get("/sliders/{slider_id}/configuration")
+def get_complete_slider_configuration(
+    slider_id: UUID,
+    db: Session = Depends(get_db),
+):
+    slider = db.get(SliderDefinition, slider_id)
+    if slider is None:
+        raise HTTPException(status_code=404, detail="Slider not found.")
+
+    def child_rows(model):
+        query = select(model).where(model.slider_id == slider_id)
+        if hasattr(model, "priority"):
+            query = query.order_by(model.priority, model.created_at)
+        else:
+            query = query.order_by(model.created_at)
+        return [_serialize(item) for item in db.scalars(query).all()]
+
+    return {
+        "slider": _serialize(slider),
+        "curated_titles": child_rows(SliderCuratedTitle),
+        "keywords": child_rows(SliderKeyword),
+        "collections": child_rows(SliderCollection),
+        "companies": child_rows(SliderCompany),
+        "networks": child_rows(SliderNetwork),
+        "excluded_titles": child_rows(SliderExcludedTitle),
+    }
+
+
+@router.delete("/sliders/{slider_id}")
+def delete_platform_slider(
+    slider_id: UUID,
+    db: Session = Depends(get_db),
+):
+    slider = db.get(SliderDefinition, slider_id)
+    if slider is None:
+        raise HTTPException(status_code=404, detail="Slider not found.")
+    slider_id_text = str(slider.id)
+    db.delete(slider)
+    db.commit()
+    return {"message": "Slider and its slider-specific configuration deleted.", "slider_id": slider_id_text}

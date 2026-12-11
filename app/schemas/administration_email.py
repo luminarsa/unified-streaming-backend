@@ -1,4 +1,5 @@
 import re
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -9,6 +10,13 @@ class AdminSendEmailRequest(BaseModel):
     subject: str = Field(min_length=1, max_length=200)
     html_body: str = Field(min_length=1, max_length=100000)
     text_body: str = Field(min_length=1, max_length=100000)
+    lead_name: str | None = Field(default=None, max_length=120)
+    social_platform: Literal[
+        "tiktok", "instagram", "youtube", "facebook", "twitch", "kick", "other"
+    ] | None = None
+    social_handle: str | None = Field(default=None, max_length=120)
+    follower_count: int | None = Field(default=None, ge=0)
+    lead_notes: str | None = Field(default=None, max_length=4000)
 
     @field_validator("recipient")
     @classmethod
@@ -38,3 +46,8 @@ class AdminSendEmailRequest(BaseModel):
         if "\r" in value or "\n" in value:
             raise ValueError("Subject must be a single line.")
         return value
+
+    @field_validator("social_handle", "lead_name")
+    @classmethod
+    def strip_optional_text(cls, value: str | None) -> str | None:
+        return value.strip() if value else value

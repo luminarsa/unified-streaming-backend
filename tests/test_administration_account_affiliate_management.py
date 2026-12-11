@@ -181,7 +181,8 @@ def test_affiliate_can_claim_milestone_bonus_once(monkeypatch):
     app = FastAPI()
     app.include_router(creator_api.router, prefix="/api/v1")
     app.dependency_overrides[get_current_account_id] = lambda: str(uuid4())
-    app.dependency_overrides[get_db] = lambda: object()
+    fake_db = SimpleNamespace(commit=lambda: None, rollback=lambda: None)
+    app.dependency_overrides[get_db] = lambda: fake_db
     bonus_id = uuid4()
     monkeypatch.setattr(
         creator_api,

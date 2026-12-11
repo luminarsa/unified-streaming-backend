@@ -14,7 +14,7 @@ class AdminSendEmailRequest(BaseModel):
     @classmethod
     def validate_recipient(cls, value: str) -> str:
         value = value.strip()
-        if not re.fullmatch(r"[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>]+", value):
+        if not re.fullmatch(r"[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+", value):
             raise ValueError("Enter a valid recipient email address.")
         return value
 
@@ -35,6 +35,6 @@ class AdminSendEmailRequest(BaseModel):
     @classmethod
     def validate_subject(cls, value: str) -> str:
         value = value.strip()
-        if "\\r" in value or "\\n" in value:
+        if "\r" in value or "\n" in value:
             raise ValueError("Subject must be a single line.")
         return value

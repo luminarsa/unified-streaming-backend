@@ -1,6 +1,6 @@
 import logging
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.v1.administration_dependencies import get_current_admin
@@ -73,6 +73,13 @@ def admin_send_email(
         )
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
+    lead_details = {
+        "name": payload.lead_name,
+        "social_platform": payload.social_platform,
+        "social_handle": payload.social_handle,
+        "follower_count": payload.follower_count,
+        "notes": payload.lead_notes,
+    }
     admin = auth_context["admin"]
     db.add(
         AdminAuditLog(
@@ -85,6 +92,7 @@ def admin_send_email(
                 "sender_email": sender["email"],
                 "recipient": payload.recipient,
                 "subject": payload.subject,
+                "lead": lead_details if any(value is not None for value in lead_details.values()) else None,
             },
         )
     )
@@ -96,4 +104,56 @@ def admin_send_email(
         "sender_handle": payload.sender_handle,
         "sender_email": sender["email"],
         "recipient": payload.recipient,
+    }
+
+
+@router.get("/history")
+def admin_list_email_history(
+    sender_handle: str | None = Query(default=None, max_length=40),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    _auth_context: dict = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Return send metadata only; message bodies and provider credentials are never stored."""
+
+    query = db.query(AdminAuditLog).filter(
+        AdminAuditLog.action == "admin.email.sent"
+    )
+    if sender_handle:
+        allowed_handles = {
+            "verification", "marketing", "creator_partnerships", "finance"
+        }
+        if sender_handle not in allowed_handles:
+            raise HTTPException(status_code=422, detail="Unsupported sender handle.")
+        query = query.filter(
+            AdminAuditLog.details["sender_handle"].as_string() == sender_handle
+        )
+
+    total = query.count()
+    rows = (
+        query.order_by(AdminAuditLog.created_at.desc())
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+
+    return {
+        "success": True,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "items": [
+            {
+                "id": row.id,
+                "recipient": row.details.get("recipient"),
+                "subject": row.details.get("subject"),
+                "sender_handle": row.details.get("sender_handle"),
+                "sender_email": row.details.get("sender_email"),
+                "lead": row.details.get("lead"),
+                "sent_at": row.created_at,
+                "admin_account_id": row.admin_account_id,
+            }
+            for row in rows
+        ],
     }

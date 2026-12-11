@@ -34,6 +34,7 @@ from app.services.payment_creation import (
     PaymentCreationError,
 )
 from app.api.v1.dependencies import get_current_account_id
+from app.api.v1.administration_dependencies import get_current_admin
 from app.services.creator_program import get_first_invoice_discount
 
 
@@ -132,6 +133,12 @@ async def create_subscription_checkout(
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Subscription plan not found.",
+            )
+
+        if not plan.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="This plan is not currently available.",
             )
 
         # -----------------------------------------
@@ -278,6 +285,7 @@ def get_lumina_platforms(
 )
 def create_new_plan(
     payload: PlanCreateRequest,
+    _auth_context: dict = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ) -> dict:
 

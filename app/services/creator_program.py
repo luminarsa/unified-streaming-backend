@@ -968,7 +968,7 @@ def creator_dashboard(db: Session, account_id):
         ).filter(
             PaymentTransaction.account_id.in_(referral_account_ids),
             PaymentTransaction.status == "completed",
-            PaymentTransaction.currency == "USD",
+            PaymentTransaction.currency.in_(("USD", "ZAR")),
             PaymentTransaction.transaction_type.in_(("initial", "renewal")),
         ).order_by(
             PaymentTransaction.account_id.asc(),
@@ -979,7 +979,12 @@ def creator_dashboard(db: Session, account_id):
             PaymentTransaction.created_at.asc(),
         ).all()
 
+        paid_referral_account_ids = set()
         for transaction, card_payment in successful_payments:
+            paid_referral_account_ids.add(transaction.account_id)
+            successful_payment_count += 1
+            if transaction.currency != "USD":
+                continue
             captured_amount = (
                 card_payment.value_coin
                 if card_payment and card_payment.value_coin is not None
@@ -988,12 +993,9 @@ def creator_dashboard(db: Session, account_id):
             payment_amounts_by_account.setdefault(transaction.account_id, []).append(
                 captured_amount
             )
-
-        successful_payment_count = sum(
-            len(amounts) for amounts in payment_amounts_by_account.values()
-        )
-
-    paid_referral_count = len(payment_amounts_by_account)
+        paid_referral_count = len(paid_referral_account_ids)
+    else:
+        paid_referral_count = 0
     conversion_rate = (
         (Decimal(paid_referral_count) / Decimal(referral_count)) * Decimal("100")
         if referral_count

@@ -20,6 +20,17 @@ CREATE TABLE IF NOT EXISTS creator_milestone_bonuses (
 );
 CREATE INDEX IF NOT EXISTS ix_creator_milestone_bonuses_creator_id
     ON creator_milestone_bonuses(creator_id);
+-- Keep this migration safe if an earlier version of the bonus table was created.
+ALTER TABLE creator_milestone_bonuses
+    ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ;
+
+ALTER TABLE creator_milestone_bonuses
+    DROP CONSTRAINT IF EXISTS creator_milestone_bonuses_status_check;
+ALTER TABLE creator_milestone_bonuses
+    DROP CONSTRAINT IF EXISTS ck_creator_milestone_status;
+ALTER TABLE creator_milestone_bonuses
+    ADD CONSTRAINT ck_creator_milestone_status
+    CHECK (status IN ('unclaimed', 'available', 'reserved', 'paid', 'offset', 'reversed', 'superseded'));
 
 ALTER TABLE creator_payout_allocations
     ALTER COLUMN commission_entry_id DROP NOT NULL;

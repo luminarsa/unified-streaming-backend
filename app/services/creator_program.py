@@ -1032,7 +1032,7 @@ def creator_dashboard(db: Session, account_id):
         Decimal("0.00"),
     )
     available_bonus_zar = sum(
-        (Decimal(str(bonus.amount_zar)) for bonus in milestone_bonus_rows if bonus.status in ("available", "reserved")),
+        (Decimal(str(bonus.amount_zar)) for bonus in milestone_bonus_rows if bonus.status == "available"),
         Decimal("0.00"),
     )
 

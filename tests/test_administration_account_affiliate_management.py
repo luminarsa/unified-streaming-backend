@@ -102,10 +102,8 @@ def test_admin_affiliate_detail_passes_separate_referral_and_subscription_pagina
 
 
 class _FakeQuery:
-    def __init__(self, paid_referrals, claimed_bonus=0):
+    def __init__(self, paid_referrals):
         self.paid_referrals = paid_referrals
-        self.claimed_bonus = claimed_bonus
-        self.query_number = 0
 
     def join(self, *args, **kwargs):
         return self
@@ -124,8 +122,10 @@ class _FakeQuery:
 
 
 class _FakeDB:
-    def __init__(self, paid_referrals):
+    def __init__(self, paid_referrals, claimed_bonus=0):
         self.paid_referrals = paid_referrals
+        self.claimed_bonus = claimed_bonus
+        self.query_number = 0
         self.added = []
 
     def query(self, *args, **kwargs):

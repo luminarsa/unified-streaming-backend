@@ -996,6 +996,32 @@ def creator_dashboard(db: Session, account_id):
         CreatorCommissionLedger.status != "reversed",
     ).scalar() or 0
 
+    milestone_bonus_rows = db.query(CreatorMilestoneBonus).filter(
+        CreatorMilestoneBonus.creator_id == creator.id,
+    ).order_by(CreatorMilestoneBonus.milestone_count.asc()).all()
+    milestone_bonus_data = [
+        {
+            "id": str(bonus.id),
+            "milestone_count": bonus.milestone_count,
+            "amount_zar": str(Decimal(str(bonus.amount_zar)).quantize(Decimal("0.01"))),
+            "currency": "ZAR",
+            "status": bonus.status,
+            "claimable": bonus.status == "unclaimed",
+            "claimed_at": bonus.claimed_at.isoformat() if bonus.claimed_at else None,
+            "created_at": bonus.created_at.isoformat() if bonus.created_at else None,
+        }
+        for bonus in milestone_bonus_rows
+    ]
+    unclaimed_bonus_zar = sum(
+        (Decimal(str(bonus.amount_zar)) for bonus in milestone_bonus_rows if bonus.status == "unclaimed"),
+        Decimal("0.00"),
+    )
+    available_bonus_zar = sum(
+        (Decimal(str(bonus.amount_zar)) for bonus in milestone_bonus_rows if bonus.status in ("available", "reserved")),
+        Decimal("0.00"),
+    )
+
+
     payout_profile = db.query(CreatorPayoutProfile).filter(
         CreatorPayoutProfile.creator_id == creator.id
     ).first()
@@ -1065,6 +1091,8 @@ def creator_dashboard(db: Session, account_id):
             "projected_commission_usd": str(projected_usd),
             "projected_commission_currency": "USD",
             "reserved_payout_zar": str(reserved_zar),
+            "unclaimed_milestone_bonus_zar": str(unclaimed_bonus_zar.quantize(Decimal("0.01"))),
+            "available_milestone_bonus_zar": str(available_bonus_zar.quantize(Decimal("0.01"))),
             "paid_out_zar": str(paid_zar),
             "recovery_balance_zar": str(creator.debt_balance_zar or Decimal("0.00")),
             "projection_method": (
@@ -1087,6 +1115,7 @@ def creator_dashboard(db: Session, account_id):
         },
         "payout": payout_data,
         "recent_commissions": recent_commission_data,
+        "milestone_bonuses": milestone_bonus_data,
         "recent_payouts": recent_payout_data,
         "benefit_period": benefit_period_data,
     }

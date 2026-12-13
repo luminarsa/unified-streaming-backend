@@ -34,6 +34,7 @@ def apply_registration_referral(db: Session, account, referral_code: str | None)
         campaign.uses_count += 1
         trial_days = campaign.trial_days
         source_identifier = campaign.source_identifier
+        account.campaign_source_identifier = source_identifier
     else:
         # Existing creator referral codes retain their permanent creator attribution.
         attribution = create_referral_attribution(db, account, code)
@@ -46,6 +47,7 @@ def apply_registration_referral(db: Session, account, referral_code: str | None)
             return None
         trial_days = int(getattr(creator_code, "trial_days", 3) or 0)
         source_identifier = f"creator:{code}"
+        account.campaign_source_identifier = source_identifier
 
     if trial_days > 0:
         db.add(ReferralTrial(

@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.api.v1.administration_dependencies import get_current_admin
 from app.db.session import get_db
 from app.models.payment_transaction import PaymentTransaction
+from app.models.identity import Account
 from app.models.referral_trial import CampaignReferralPass, ReferralTrial
 
 router = APIRouter(prefix="/admin/referral-passes", tags=["Administrator - Referral Campaigns"])
@@ -69,10 +70,13 @@ def list_campaign_referral_passes(_auth: dict = Depends(get_current_admin), db: 
         trial_count = db.query(func.count(ReferralTrial.id)).filter(
             ReferralTrial.campaign_source_identifier == row.source_identifier
         ).scalar() or 0
-        converted_count = db.query(func.count(func.distinct(ReferralTrial.account_id))).join(
-            PaymentTransaction, PaymentTransaction.account_id == ReferralTrial.account_id
+        registrations = db.query(func.count(Account.id)).filter(
+            Account.campaign_source_identifier == row.source_identifier
+        ).scalar() or 0
+        converted_count = db.query(func.count(func.distinct(Account.id))).join(
+            PaymentTransaction, PaymentTransaction.account_id == Account.id
         ).filter(
-            ReferralTrial.campaign_source_identifier == row.source_identifier,
+            Account.campaign_source_identifier == row.source_identifier,
             PaymentTransaction.status == "completed",
             PaymentTransaction.transaction_type.in_(("initial", "renewal")),
             PaymentTransaction.subscription_id.isnot(None),
@@ -81,7 +85,7 @@ def list_campaign_referral_passes(_auth: dict = Depends(get_current_admin), db: 
             PaymentTransaction.currency,
             func.coalesce(func.sum(PaymentTransaction.amount), 0),
         ).join(
-            ReferralTrial, ReferralTrial.account_id == PaymentTransaction.account_id
+            Account, Account.id == PaymentTransaction.account_id
         ).filter(
             ReferralTrial.campaign_source_identifier == row.source_identifier,
             PaymentTransaction.status == "completed",
@@ -94,8 +98,8 @@ def list_campaign_referral_passes(_auth: dict = Depends(get_current_admin), db: 
             "trial_days": row.trial_days, "is_active": row.is_active,
             "expires_at": row.expires_at.isoformat() if row.expires_at else None,
             "max_uses": row.max_uses, "uses_count": row.uses_count,
-            "trials_issued": trial_count, "paid_conversions": converted_count,
-            "conversion_rate_percent": round(converted_count * 100 / trial_count, 2) if trial_count else 0,
+            "registrations": registrations, "trials_issued": trial_count, "paid_conversions": converted_count,
+            "conversion_rate_percent": round(converted_count * 100 / registrations, 2) if registrations else 0,
             "captured_revenue_by_currency": revenue,
         })
     return {"success": True, "count": len(items), "data": items}

@@ -47,6 +47,26 @@ jobs:
       - name: Compile Python source
         run: python -m compileall -q app tests
 
+      - name: Validate referral phone normalization
+        run: |
+          python - <<'PY'
+          from app.schemas.auth import RegisterRequest
+
+          def registration(phone):
+              return RegisterRequest(
+                  email="trial-check@example.com",
+                  phone_number=phone,
+                  password="LuminaTestPass123",
+                  confirm_password="LuminaTestPass123",
+                  primary_profile={"name": "Trial Test"},
+              )
+
+          assert registration("082 123 4567").phone_number == "+27821234567"
+          assert registration("+27 82 123 4567").phone_number == "+27821234567"
+          assert registration("0027 82 123 4567").phone_number == "+27821234567"
+          print("South African phone number normalization passed.")
+          PY
+
       - name: Run unit and smoke tests
         run: pytest -q
 

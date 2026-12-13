@@ -8,6 +8,7 @@ from app.db.session import get_db
 from app.api.v1.dependencies import bearer_scheme
 from app.models.identity import Profile
 from app.services.auth import decode_access_token
+from app.services.platform import list_platforms
 
 from app.services.platform_catalog import (
     get_platform_movies,
@@ -21,6 +22,15 @@ router = APIRouter(
     prefix="/platforms",
     tags=["Platform Catalog"],
 )
+
+
+@router.get("/")
+def get_all_platforms_public(
+    active_only: bool = False,
+    db: Session = Depends(get_db),
+):
+    """Public platform catalogue used by the unauthenticated website."""
+    return list_platforms(db, active_only=active_only)
 
 
 def get_authenticated_profile(

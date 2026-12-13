@@ -78,7 +78,7 @@ def get_platform_search_entitlements(
             .join(Plan, Subscription.plan_id == Plan.id)
             .filter(
                 Subscription.account_id == account_id,
-                Subscription.status == "active",
+                Subscription.status.in_(("active", "scheduled")),
                 Plan.is_active == True,
                 (Subscription.current_period_start.is_(None) | (Subscription.current_period_start <= now)),
                 (Subscription.current_period_end.is_(None) | (Subscription.current_period_end > now)),

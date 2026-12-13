@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
-from app.models.creator_program import CreatorReferralCode
+from app.models.creator_program import CreatorReferralCode, CreatorProfile
 from app.models.referral_trial import CampaignReferralPass, ReferralTrial
 from app.services.creator_program import create_referral_attribution
 
@@ -41,11 +41,11 @@ def apply_registration_referral(db: Session, account, referral_code: str | None)
     else:
         # Existing creator referral codes retain their permanent creator attribution.
         creator_code = db.query(CreatorReferralCode).join(
-            __import__("app.models.creator_program", fromlist=["CreatorProfile"]).CreatorProfile,
-            __import__("app.models.creator_program", fromlist=["CreatorProfile"]).CreatorProfile.id == CreatorReferralCode.creator_id,
+            CreatorProfile, CreatorProfile.id == CreatorReferralCode.creator_id
         ).filter(
             CreatorReferralCode.code == code,
             CreatorReferralCode.is_active.is_(True),
+            CreatorProfile.status == "approved",
         ).first()
         if not creator_code:
             account.referral_code_used = None

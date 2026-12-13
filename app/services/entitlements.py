@@ -14,7 +14,7 @@ class AccessDecision:
     upgrade_plan_code: str | None = None
 
 class EntitlementService:
-    EFFECTIVE_STATUSES = {"active", "trialing", "grace_period"}
+    EFFECTIVE_STATUSES = {"active", "scheduled", "trialing", "grace_period"}
 
     def check(self, db: Session, account_id, profile_id, platform_slug: str) -> AccessDecision:
         profile = db.scalar(select(Profile).where(Profile.id == profile_id, Profile.account_id == account_id))

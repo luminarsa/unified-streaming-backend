@@ -5,12 +5,13 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.models.administration import AdminAuditLog
-from app.models.commercial import Subscription
+from app.models.commercial import Plan, Subscription
 from app.models.identity import Account, AuthSession
 from app.models.onevoucher_payment import OneVoucherPayment
 from app.models.payment_transaction import PaymentTransaction
 from app.services.onevoucher import _decrypt_voucher_pin
 from app.services.creator_program import accrue_creator_commission, defer_creator_benefit_for_paid_subscription
+from app.services.subscription_periods import calculate_queued_subscription_period
 
 
 def _now():
@@ -102,6 +103,26 @@ def review_onevoucher(db: Session, auth_context: dict, entry_uuid: UUID, valid: 
         transaction.completed_at = now
         voucher.failure_code = None
         voucher.failure_message = None
+
+        # A voucher in the administrator queue is not yet a completed paid
+        # subscription. Only approval schedules or activates its entitlement.
+        plan = db.query(Plan).filter(Plan.id == subscription.plan_id).first()
+        if not plan:
+            raise HTTPException(status_code=409, detail="The voucher subscription plan was not found.")
+        period_start, period_end = calculate_queued_subscription_period(
+            db=db,
+            account_id=account.id,
+            subscription_id=subscription.id,
+            requested_start=now,
+            billing_interval=plan.billing_interval or "monthly",
+        )
+        subscription.current_period_start = period_start
+        subscription.current_period_end = period_end
+        subscription.next_billing_at = period_end
+        subscription.status = "scheduled" if period_start > now else "active"
+        transaction.billing_period_start = period_start
+        transaction.billing_period_end = period_end
+
         defer_creator_benefit_for_paid_subscription(db, transaction.account_id, subscription)
         accrue_creator_commission(db, transaction)
         _audit(db, admin.id, "onevoucher.voucher_approved", {

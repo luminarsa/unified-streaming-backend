@@ -101,6 +101,42 @@ def list_campaign_referral_passes(_auth: dict = Depends(get_current_admin), db: 
     return {"success": True, "count": len(items), "data": items}
 
 
+@router.patch("/{pass_id}")
+def update_campaign_referral_pass(pass_id: uuid.UUID, payload: dict, _auth: dict = Depends(get_current_admin), db: Session = Depends(get_db)):
+    row = db.query(CampaignReferralPass).filter(CampaignReferralPass.id == pass_id).with_for_update().first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Referral pass not found.")
+    if "campaign_name" in payload:
+        name = str(payload["campaign_name"]).strip()
+        if not name:
+            raise HTTPException(status_code=422, detail="campaign_name cannot be empty.")
+        row.campaign_name = name[:120]
+    if "trial_days" in payload:
+        days = payload["trial_days"]
+        if isinstance(days, bool) or not isinstance(days, int) or not 0 <= days <= 365:
+            raise HTTPException(status_code=422, detail="trial_days must be a whole number between 0 and 365.")
+        row.trial_days = days
+    if "max_uses" in payload:
+        maximum = payload["max_uses"]
+        if maximum is not None and (isinstance(maximum, bool) or not isinstance(maximum, int) or maximum < row.uses_count):
+            raise HTTPException(status_code=422, detail="max_uses must be null or a whole number no lower than current uses_count.")
+        row.max_uses = maximum
+    if "expires_at" in payload:
+        value = payload["expires_at"]
+        if value is None:
+            row.expires_at = None
+        else:
+            try:
+                parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+                if parsed.tzinfo is None:
+                    raise ValueError()
+                row.expires_at = parsed
+            except ValueError:
+                raise HTTPException(status_code=422, detail="expires_at must be an ISO-8601 timestamp with timezone.")
+    db.commit()
+    return {"success": True, "id": str(row.id), "pass_code": row.pass_code, "trial_days": row.trial_days, "max_uses": row.max_uses, "expires_at": row.expires_at.isoformat() if row.expires_at else None}
+
+
 @router.patch("/{pass_id}/status")
 def set_campaign_referral_pass_status(pass_id: uuid.UUID, payload: dict, _auth: dict = Depends(get_current_admin), db: Session = Depends(get_db)):
     if not isinstance(payload.get("is_active"), bool):

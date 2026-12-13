@@ -53,7 +53,7 @@ def calculate_queued_subscription_period(
         .filter(
             Subscription.account_id == account_id,
             Subscription.id != subscription_id,
-            Subscription.status == "active",
+            Subscription.status.in_(("active", "scheduled")),
             Subscription.provider != "creator_reward",
             Subscription.current_period_end.isnot(None),
             Subscription.current_period_end > requested_start,

@@ -472,7 +472,7 @@ def process_paid_invoice(
         # 11. ACTIVATE SUBSCRIPTION
         # -------------------------------------------------
 
-        subscription.status = "active"
+        subscription.status = "scheduled" if period_start > payment_date else "active"
 
         subscription.current_period_start = period_start
 

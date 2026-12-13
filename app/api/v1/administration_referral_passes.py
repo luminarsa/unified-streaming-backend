@@ -77,13 +77,17 @@ def list_campaign_referral_passes(_auth: dict = Depends(get_current_admin), db: 
             PaymentTransaction.transaction_type.in_(("initial", "renewal")),
             PaymentTransaction.subscription_id.isnot(None),
         ).scalar() or 0
-        revenue = db.query(func.coalesce(func.sum(PaymentTransaction.amount), 0)).join(
+        revenue_rows = db.query(
+            PaymentTransaction.currency,
+            func.coalesce(func.sum(PaymentTransaction.amount), 0),
+        ).join(
             ReferralTrial, ReferralTrial.account_id == PaymentTransaction.account_id
         ).filter(
             ReferralTrial.campaign_source_identifier == row.source_identifier,
             PaymentTransaction.status == "completed",
             PaymentTransaction.subscription_id.isnot(None),
-        ).scalar()
+        ).group_by(PaymentTransaction.currency).all()
+        revenue = {currency: str(amount) for currency, amount in revenue_rows}
         items.append({
             "id": str(row.id), "pass_code": row.pass_code,
             "source_identifier": row.source_identifier, "campaign_name": row.campaign_name,
@@ -92,8 +96,7 @@ def list_campaign_referral_passes(_auth: dict = Depends(get_current_admin), db: 
             "max_uses": row.max_uses, "uses_count": row.uses_count,
             "trials_issued": trial_count, "paid_conversions": converted_count,
             "conversion_rate_percent": round(converted_count * 100 / trial_count, 2) if trial_count else 0,
-            "captured_revenue_by_currency_note": "Revenue is reported in the transaction currency; use payment history for currency-separated totals.",
-            "captured_revenue": str(revenue or 0),
+            "captured_revenue_by_currency": revenue,
         })
     return {"success": True, "count": len(items), "data": items}
 

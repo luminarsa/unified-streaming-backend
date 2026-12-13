@@ -353,7 +353,7 @@ def redeem_onevoucher(db: Session, account_id: UUID, transaction_id: UUID, pin: 
         transaction.status = "processing"
         transaction.billing_period_start = period_start
         transaction.billing_period_end = period_end
-        subscription.status = "scheduled" if period_start > now else "active"
+        subscription.status = "pending"
         subscription.provider = "onevoucher"
         subscription.current_period_start = period_start
         subscription.current_period_end = period_end
@@ -367,7 +367,7 @@ def redeem_onevoucher(db: Session, account_id: UUID, transaction_id: UUID, pin: 
             "message": "Voucher submitted. Payment is provisionally accepted and awaits administrator verification; subscription access starts at its scheduled period start.",
             "account_id": str(account_id), "subscription_id": str(subscription.id),
             "transaction_id": str(transaction.id), "voucher_entry_id": str(attempt.entry_uuid),
-            "payment_status": "processing", "subscription_status": subscription.status,
+            "payment_status": "processing", "subscription_status": "pending",
             "admin_review_status": "pending", "amount": str(transaction.amount), "currency": "ZAR",
             "current_period_start": period_start.isoformat(), "current_period_end": period_end.isoformat(),
         }

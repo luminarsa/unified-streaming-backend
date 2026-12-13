@@ -87,7 +87,7 @@ def list_campaign_referral_passes(_auth: dict = Depends(get_current_admin), db: 
         ).join(
             Account, Account.id == PaymentTransaction.account_id
         ).filter(
-            ReferralTrial.campaign_source_identifier == row.source_identifier,
+            Account.campaign_source_identifier == row.source_identifier,
             PaymentTransaction.status == "completed",
             PaymentTransaction.subscription_id.isnot(None),
         ).group_by(PaymentTransaction.currency).all()

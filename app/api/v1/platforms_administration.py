@@ -23,7 +23,6 @@ from app.schemas.platform import (
 
 from app.services.platform import (
     create_platform,
-    list_platforms,
     get_platform,
     update_platform,
     delete_platform,
@@ -65,14 +64,6 @@ def create_new_platform(
     db: Session = Depends(get_db),
 ):
     return create_platform(db, data)
-
-
-@router.get("/")
-def get_all_platforms(
-    active_only: bool = False,
-    db: Session = Depends(get_db),
-):
-    return list_platforms(db, active_only=active_only)
 
 
 @router.get("/{platform_id}")

@@ -58,3 +58,5 @@ from app.models.creator_program import (
     CreatorPayoutProfile,
     CreatorApplicationMarketingChannel,
 )
+
+from app.models.referral_trial import ReferralTrial, CampaignReferralPass

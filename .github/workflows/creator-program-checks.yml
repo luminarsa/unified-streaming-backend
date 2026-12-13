@@ -114,6 +114,7 @@ jobs:
               cursor.execute(admin_migration, prepare=False)
               cursor.execute(onevoucher_migration, prepare=False)
               cursor.execute(milestone_migration, prepare=False)
+              cursor.execute(referral_trials_migration, prepare=False)
               connection.commit()
 
               cursor.execute(

@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from app.models.commercial import Plan, PlanEntitlement, StreamingPlatform, Subscription
 from app.models.identity import Profile
+from app.models.referral_trial import ReferralTrial
 
 @dataclass
 class AccessDecision:
@@ -25,6 +26,16 @@ class EntitlementService:
             return AccessDecision(False, "PLATFORM_NOT_FOUND")
 
         now = datetime.now(timezone.utc)
+        # A verified referral trial grants all currently active Lumina
+        # sub-platforms, independent of the customer's eventual paid plan.
+        trial = db.scalar(select(ReferralTrial).where(
+            ReferralTrial.account_id == account_id,
+            ReferralTrial.status == "active",
+            ReferralTrial.started_at <= now,
+            ReferralTrial.expires_at > now,
+        ))
+        if trial:
+            return AccessDecision(True, "REFERRAL_TRIAL_ALL_PLATFORMS", "REFERRAL_TRIAL")
         pairs = db.execute(select(Subscription, Plan).join(Plan, Plan.id == Subscription.plan_id)
                            .where(Subscription.account_id == account_id)
                            .order_by(Subscription.created_at.desc())).all()
@@ -32,7 +43,9 @@ class EntitlementService:
         for sub, plan in pairs:
             if sub.status not in self.EFFECTIVE_STATUSES:
                 continue
-            if sub.current_period_end and sub.current_period_end < now:
+            if sub.current_period_start and sub.current_period_start > now:
+                continue
+            if sub.current_period_end and sub.current_period_end <= now:
                 continue
             eligible.append((sub, plan))
 

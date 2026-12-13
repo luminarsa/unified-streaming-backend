@@ -6,6 +6,9 @@ BEGIN;
 ALTER TABLE creator_referral_codes
     ADD COLUMN IF NOT EXISTS trial_days INTEGER NOT NULL DEFAULT 3;
 
+ALTER TABLE accounts
+    ADD COLUMN IF NOT EXISTS campaign_source_identifier VARCHAR(100);
+
 CREATE TABLE IF NOT EXISTS campaign_referral_passes (
     id UUID PRIMARY KEY,
     pass_code VARCHAR(30) NOT NULL UNIQUE,

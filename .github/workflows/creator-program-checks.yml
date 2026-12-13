@@ -47,6 +47,26 @@ jobs:
       - name: Compile Python source
         run: python -m compileall -q app tests
 
+      - name: Validate referral phone normalization
+        run: |
+          python - <<'PY'
+          from app.schemas.auth import RegisterRequest
+
+          def registration(phone):
+              return RegisterRequest(
+                  email="trial-check@example.com",
+                  phone_number=phone,
+                  password="LuminaTestPass123",
+                  confirm_password="LuminaTestPass123",
+                  primary_profile={"name": "Trial Test"},
+              )
+
+          assert registration("082 123 4567").phone_number == "+27821234567"
+          assert registration("+27 82 123 4567").phone_number == "+27821234567"
+          assert registration("0027 82 123 4567").phone_number == "+27821234567"
+          print("South African phone number normalization passed.")
+          PY
+
       - name: Run unit and smoke tests
         run: pytest -q
 
@@ -74,7 +94,9 @@ jobs:
           baseline_sql = """
           CREATE TABLE accounts (
               id UUID PRIMARY KEY,
-              referral_code_used VARCHAR(15)
+              referral_code_used VARCHAR(15),
+              email VARCHAR(320) NOT NULL,
+              phone_number VARCHAR(20)
           );
           CREATE TABLE subscriptions (
               id UUID PRIMARY KEY
@@ -94,6 +116,7 @@ jobs:
           admin_migration = Path("database/sql/administration_auth.sql").read_text(encoding="utf-8")
           onevoucher_migration = Path("database/sql/onevoucher_payments.sql").read_text(encoding="utf-8")
           milestone_migration = Path("database/sql/creator_milestone_bonuses.sql").read_text(encoding="utf-8")
+          referral_trials_migration = Path("database/sql/referral_trials_and_campaigns.sql").read_text(encoding="utf-8")
 
           with connection.cursor() as cursor:
               cursor.execute(baseline_sql)
@@ -102,6 +125,7 @@ jobs:
               cursor.execute(admin_migration, prepare=False)
               cursor.execute(onevoucher_migration, prepare=False)
               cursor.execute(milestone_migration, prepare=False)
+              cursor.execute(referral_trials_migration, prepare=False)
               connection.commit()
 
               # All migrations must be safe to rerun without duplicate objects.
@@ -110,6 +134,7 @@ jobs:
               cursor.execute(admin_migration, prepare=False)
               cursor.execute(onevoucher_migration, prepare=False)
               cursor.execute(milestone_migration, prepare=False)
+              cursor.execute(referral_trials_migration, prepare=False)
               connection.commit()
 
               cursor.execute(
@@ -134,7 +159,9 @@ jobs:
                       'admin_accounts',
                       'admin_sessions',
                       'admin_audit_logs',
-                      'onevoucher_payments'
+                      'onevoucher_payments',
+                      'campaign_referral_passes',
+                      'referral_trials'
                     )
                   """
               )
@@ -157,7 +184,15 @@ jobs:
               }
               missing = expected_tables - creator_tables
               assert not missing, f"Missing creator/admin tables: {sorted(missing)}"
-              assert {"admin_accounts", "admin_sessions", "admin_audit_logs", "onevoucher_payments"} <= creator_tables
+              assert {"admin_accounts", "admin_sessions", "admin_audit_logs", "onevoucher_payments",
+                      "campaign_referral_passes", "referral_trials"} <= creator_tables
+
+              cursor.execute(
+                  "SELECT column_name FROM information_schema.columns "
+                  "WHERE table_schema = 'public' AND table_name = 'accounts'"
+              )
+              account_columns = {row[0] for row in cursor.fetchall()}
+              assert {"campaign_source_identifier", "email", "phone_number"} <= account_columns
 
               cursor.execute(
                   """
@@ -221,12 +256,14 @@ jobs:
           admin_migration = Path("database/sql/administration_auth.sql").read_text(encoding="utf-8")
           onevoucher_migration = Path("database/sql/onevoucher_payments.sql").read_text(encoding="utf-8")
           milestone_migration = Path("database/sql/creator_milestone_bonuses.sql").read_text(encoding="utf-8")
+          referral_trials_migration = Path("database/sql/referral_trials_and_campaigns.sql").read_text(encoding="utf-8")
           statements = (
               parse_sql(migration)
               + parse_sql(marketing_migration)
               + parse_sql(admin_migration)
               + parse_sql(onevoucher_migration)
               + parse_sql(milestone_migration)
+              + parse_sql(referral_trials_migration)
           )
           assert statements, "Creator programme migrations contain no SQL statements."
           print(f"PostgreSQL parser accepted {len(statements)} statements.")

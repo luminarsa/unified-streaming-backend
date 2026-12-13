@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.models.identity import Profile
+from app.models.referral_trial import ReferralTrial
 from app.models.telemetry import WatchList, WatchProgress
 from app.models.platform_config import (
     StreamingPlatform,
@@ -511,48 +512,41 @@ def _get_entitled_platforms(
     """
 
     now = datetime.now(timezone.utc)
+    trial = db.query(ReferralTrial).filter(
+        ReferralTrial.account_id == account_id,
+        ReferralTrial.status == "active",
+        ReferralTrial.started_at <= now,
+        ReferralTrial.expires_at > now,
+    ).first()
+
+    if trial:
+        return db.query(StreamingPlatform).filter(
+            StreamingPlatform.is_active == True
+        ).order_by(StreamingPlatform.display_order.asc()).all()
 
     subscription = db.query(Subscription).filter(
         Subscription.account_id == account_id,
-        Subscription.status == "active",
-        (
-            (Subscription.current_period_start == None)
-            | (Subscription.current_period_start <= now)
-        ),
-        (
-            (Subscription.current_period_end == None)
-            | (Subscription.current_period_end > now)
-        ),
-    ).order_by(
-        Subscription.created_at.desc()
-    ).first()
+        Subscription.status.in_(("active", "scheduled")),
+        (Subscription.current_period_start == None) | (Subscription.current_period_start <= now),
+        (Subscription.current_period_end == None) | (Subscription.current_period_end > now),
+    ).order_by(Subscription.created_at.desc()).first()
 
     if not subscription:
-        raise HTTPException(
-            status_code=403,
-            detail="No active subscription found for this account.",
-        )
+        raise HTTPException(status_code=403, detail="No active subscription or referral trial found for this account.")
 
     plan = db.query(Plan).filter(
         Plan.id == subscription.plan_id,
         Plan.is_active == True,
     ).first()
-
     if not plan:
-        raise HTTPException(
-            status_code=403,
-            detail="The account's subscription plan is inactive.",
-        )
+        raise HTTPException(status_code=403, detail="The account's subscription plan is inactive.")
 
-    platforms = db.query(StreamingPlatform).join(
-        PlanEntitlement,
-        PlanEntitlement.platform_id == StreamingPlatform.id,
+    return db.query(StreamingPlatform).join(
+        PlanEntitlement, PlanEntitlement.platform_id == StreamingPlatform.id
     ).filter(
         PlanEntitlement.plan_id == plan.id,
         StreamingPlatform.is_active == True,
     ).all()
-
-    return platforms
 
 
 # ---------------------------------------------------------

@@ -13,6 +13,7 @@ from app.schemas.auth import (
 from fastapi import HTTPException, status
 from app.db.session import get_db
 from app.models.identity import Account, Profile, RegisteredDevice
+from app.models.referral_trial import ReferralTrial
 from app.models.commercial import Plan, PlanEntitlement, Subscription
 from app.models.platform_config import StreamingPlatform
 from app.utils.auth import decode_access_token
@@ -159,9 +160,15 @@ def get_account_profiles(
     )
 
     now = datetime.now(timezone.utc)
+    active_trial = db.query(ReferralTrial).filter(
+        ReferralTrial.account_id == account_id,
+        ReferralTrial.status == "active",
+        ReferralTrial.started_at <= now,
+        ReferralTrial.expires_at > now,
+    ).first()
 
     def has_subscription_access(subscription):
-        if subscription.status != "active":
+        if subscription.status not in ("active", "scheduled"):
             return False
 
         if (
@@ -263,6 +270,9 @@ def get_account_profiles(
         },
         "access": {
             "has_active_subscription": has_active_access,
+            "has_active_trial": active_trial is not None,
+            "has_access": has_active_access or active_trial is not None,
+            "trial_expires_at": active_trial.expires_at.isoformat() if active_trial else None,
             "simultaneous_streams_limit": (
                 simultaneous_streams_limit
             ),
@@ -371,9 +381,15 @@ def get_web_account_profiles(
     )
 
     now = datetime.now(timezone.utc)
+    active_trial = db.query(ReferralTrial).filter(
+        ReferralTrial.account_id == account_id,
+        ReferralTrial.status == "active",
+        ReferralTrial.started_at <= now,
+        ReferralTrial.expires_at > now,
+    ).first()
 
     def has_subscription_access(subscription):
-        if subscription.status != "active":
+        if subscription.status not in ("active", "scheduled"):
             return False
 
         if (
@@ -463,6 +479,9 @@ def get_web_account_profiles(
         },
         "access": {
             "has_active_subscription": has_active_access,
+            "has_active_trial": active_trial is not None,
+            "has_access": has_active_access or active_trial is not None,
+            "trial_expires_at": active_trial.expires_at.isoformat() if active_trial else None,
             "simultaneous_streams_limit": (
                 simultaneous_streams_limit
             ),

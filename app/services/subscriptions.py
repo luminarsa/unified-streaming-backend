@@ -25,6 +25,7 @@ from app.models.commercial import (
     Subscription,
 )
 from app.models.identity import Account
+from app.models.referral_trial import ReferralTrial
 from app.models.platform_config import StreamingPlatform
 
 
@@ -150,7 +151,7 @@ def get_available_plan(db: Session, plan_id: UUID) -> dict:
 def subscription_has_access(subscription: Subscription) -> bool:
     now = datetime.now(timezone.utc)
 
-    if subscription.status != "active":
+    if subscription.status not in ("active", "scheduled"):
         return False
 
     if (
@@ -178,6 +179,14 @@ def get_account_subscription(
     db: Session,
     account_id: UUID,
 ) -> dict:
+    now = datetime.now(timezone.utc)
+    active_trial = db.query(ReferralTrial).filter(
+        ReferralTrial.account_id == account_id,
+        ReferralTrial.status == "active",
+        ReferralTrial.started_at <= now,
+        ReferralTrial.expires_at > now,
+    ).first()
+
     subscriptions = db.scalars(
         select(Subscription)
         .where(Subscription.account_id == account_id)
@@ -209,17 +218,20 @@ def get_account_subscription(
         return {
             "subscription": None,
             "plan": None,
-            "access_active": False,
+            "access_active": active_trial is not None,
+            "access_source": "referral_trial" if active_trial else None,
+            "trial_expires_at": active_trial.expires_at if active_trial else None,
         }
 
     plan = db.get(Plan, subscription.plan_id)
-
+    paid_access = subscription_has_access(subscription)
     return {
         "subscription": subscription,
         "plan": _plan_data(db, plan) if plan is not None else None,
-        "access_active": subscription_has_access(subscription),
+        "access_active": paid_access or active_trial is not None,
+        "access_source": "paid_subscription" if paid_access else ("referral_trial" if active_trial else None),
+        "trial_expires_at": active_trial.expires_at if active_trial else None,
     }
-
 
 # ---------------------------------------------------------
 # REQUEST A SUBSCRIPTION

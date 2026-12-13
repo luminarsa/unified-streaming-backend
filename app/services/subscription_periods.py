@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.models.commercial import Subscription
 from app.models.identity import Account
+from app.models.referral_trial import ReferralTrial
 
 
 def add_billing_interval(start: datetime, billing_interval: str) -> datetime:
@@ -52,7 +53,7 @@ def calculate_queued_subscription_period(
         .filter(
             Subscription.account_id == account_id,
             Subscription.id != subscription_id,
-            Subscription.status == "active",
+            Subscription.status.in_(("active", "scheduled")),
             Subscription.provider != "creator_reward",
             Subscription.current_period_end.isnot(None),
             Subscription.current_period_end > requested_start,
@@ -64,5 +65,16 @@ def calculate_queued_subscription_period(
     period_start = requested_start
     if latest_end and latest_end[0] and latest_end[0] > period_start:
         period_start = latest_end[0]
+
+    # A purchase completed during a referral trial starts at the exact
+    # trial expiry timestamp, while preserving any later paid period.
+    active_trial = db.query(ReferralTrial).filter(
+        ReferralTrial.account_id == account_id,
+        ReferralTrial.status == "active",
+        ReferralTrial.started_at <= requested_start,
+        ReferralTrial.expires_at > requested_start,
+    ).with_for_update().first()
+    if active_trial and active_trial.expires_at > period_start:
+        period_start = active_trial.expires_at
 
     return period_start, add_billing_interval(period_start, billing_interval)

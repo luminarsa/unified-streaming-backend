@@ -60,6 +60,7 @@ class Account(Base):
 
     # Referral code supplied during registration.
     referral_code_used = Column(String(30))
+    campaign_source_identifier = Column(String(100), nullable=True, index=True)
     # Hashed Profile Lock PIN.
     # NULL means the account has not configured a Profile Lock PIN.
     profile_lock_pin_hash = Column(

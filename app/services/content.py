@@ -21,6 +21,7 @@ from app.models.platform_config import (
     SliderDefinition,
 )
 from app.models.identity import Profile
+from app.models.referral_trial import ReferralTrial
 from app.models.telemetry import ViewingSession, WatchProgress
 from app.services.tmdb_client import TMDBClient
 import random
@@ -66,7 +67,7 @@ def _subscription_has_access(subscription) -> bool:
 
     now = datetime.now(timezone.utc)
 
-    if subscription.status != "active":
+    if subscription.status not in ("active", "scheduled"):
         return False
 
     if (
@@ -1743,19 +1744,27 @@ def get_unified_home(
     # 2. Determine included platforms and features.
     # -----------------------------------------------------
     entitled_platform_ids = set()
+    active_trial = db.scalar(select(ReferralTrial).where(
+        ReferralTrial.account_id == account_id,
+        ReferralTrial.status == "active",
+        ReferralTrial.started_at <= now,
+        ReferralTrial.expires_at > now,
+    ))
 
-    if subscription is not None and plan is not None:
-
+    if active_trial:
+        entitled_platform_ids = {
+            str(platform_id)
+            for platform_id in db.scalars(
+                select(StreamingPlatform.id).where(StreamingPlatform.is_active.is_(True))
+            ).all()
+        }
+    elif subscription is not None and plan is not None:
         entitlement_platform_ids = db.scalars(
             select(PlanEntitlement.platform_id).where(
                 PlanEntitlement.plan_id == plan.id
             )
         ).all()
-
-        entitled_platform_ids = {
-            str(platform_id)
-            for platform_id in entitlement_platform_ids
-        }
+        entitled_platform_ids = {str(platform_id) for platform_id in entitlement_platform_ids}
     # -----------------------------------------------------
     # 3. Return active platforms with their access status.
     # -----------------------------------------------------
@@ -1770,10 +1779,7 @@ def get_unified_home(
 
     for platform in platforms:
 
-        is_available = (
-            plan is not None
-            and str(platform.id) in entitled_platform_ids
-        )
+        is_available = str(platform.id) in entitled_platform_ids
 
         platform_availability[str(platform.id)] = is_available
 

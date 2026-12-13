@@ -35,6 +35,7 @@ def apply_registration_referral(db: Session, account, referral_code: str | None)
             account.referral_code_used = None
             return None
         campaign.uses_count += 1
+        account.referral_code_used = code
         trial_days = campaign.trial_days
         source_identifier = campaign.source_identifier
         account.campaign_source_identifier = source_identifier
@@ -51,6 +52,7 @@ def apply_registration_referral(db: Session, account, referral_code: str | None)
             account.referral_code_used = None
             return None
         attribution = create_referral_attribution(db, account, code)
+        account.referral_code_used = code
         trial_days = int(getattr(creator_code, "trial_days", 3) or 0)
         source_identifier = f"creator:{code}"
         account.campaign_source_identifier = source_identifier

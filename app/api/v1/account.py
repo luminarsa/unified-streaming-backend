@@ -168,7 +168,7 @@ def get_account_profiles(
     ).first()
 
     def has_subscription_access(subscription):
-        if subscription.status != "active":
+        if subscription.status not in ("active", "scheduled"):
             return False
 
         if (

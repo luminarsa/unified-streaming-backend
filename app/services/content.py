@@ -67,7 +67,7 @@ def _subscription_has_access(subscription) -> bool:
 
     now = datetime.now(timezone.utc)
 
-    if subscription.status != "active":
+    if subscription.status not in ("active", "scheduled"):
         return False
 
     if (

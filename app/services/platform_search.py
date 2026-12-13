@@ -5,6 +5,7 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from app.models.identity import Profile
+from app.models.referral_trial import ReferralTrial
 from app.core.config import settings
 
 from app.models.commercial import (
@@ -60,54 +61,46 @@ def get_platform_search_entitlements(
     )
 
     # ---------------------------------------------------------
-    # 2. GET ACTIVE SUBSCRIPTION
+    # 2. CHECK REFERRAL TRIAL OR ACTIVE SUBSCRIPTION
     # ---------------------------------------------------------
 
     now = datetime.now(timezone.utc)
-
-    subscription = (
-        db.query(Subscription)
-        .join(
-            Plan,
-            Subscription.plan_id == Plan.id,
-        )
-        .filter(
-            Subscription.account_id == account_id,
-            Subscription.status == "active",
-            Plan.is_active == True,
-            (
-                Subscription.current_period_end.is_(None)
-                |
-                (Subscription.current_period_end > now)
-            ),
-        )
-        .order_by(Subscription.created_at.desc())
-        .first()
-    )
-
-    if subscription is None:
-        raise HTTPException(
-            status_code=403,
-            detail="An active subscription is required.",
-        )
-
-    # ---------------------------------------------------------
-    # 3. CHECK PLATFORM ENTITLEMENT
-    # ---------------------------------------------------------
-
-    entitlement = db.query(PlanEntitlement).filter(
-        PlanEntitlement.plan_id == subscription.plan_id,
-        PlanEntitlement.platform_id == platform_id,
+    trial = db.query(ReferralTrial).filter(
+        ReferralTrial.account_id == account_id,
+        ReferralTrial.status == "active",
+        ReferralTrial.started_at <= now,
+        ReferralTrial.expires_at > now,
     ).first()
 
-    if entitlement is None:
-        raise HTTPException(
-            status_code=403,
-            detail={
-                "code": "PLATFORM_NOT_ENTITLED",
-                "message": "Your subscription does not include this platform.",
-            },
+    if trial is None:
+        subscription = (
+            db.query(Subscription)
+            .join(Plan, Subscription.plan_id == Plan.id)
+            .filter(
+                Subscription.account_id == account_id,
+                Subscription.status == "active",
+                Plan.is_active == True,
+                (Subscription.current_period_start.is_(None) | (Subscription.current_period_start <= now)),
+                (Subscription.current_period_end.is_(None) | (Subscription.current_period_end > now)),
+            )
+            .order_by(Subscription.created_at.desc())
+            .first()
         )
+        if subscription is None:
+            raise HTTPException(status_code=403, detail="An active subscription or referral trial is required.")
+
+        entitlement = db.query(PlanEntitlement).filter(
+            PlanEntitlement.plan_id == subscription.plan_id,
+            PlanEntitlement.platform_id == platform_id,
+        ).first()
+        if entitlement is None:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "PLATFORM_NOT_ENTITLED",
+                    "message": "Your subscription does not include this platform.",
+                },
+            )
 
     # ---------------------------------------------------------
     # 4. GET PLATFORM PROFILE CONFIGURATION

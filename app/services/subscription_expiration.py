@@ -33,6 +33,16 @@ def expire_due_subscriptions(db: Session) -> dict:
         for trial in expired_trials:
             trial.status = "expired"
 
+        # Expire a scheduled period if its entire paid window elapsed
+        # before the worker observed its start.
+        expired_scheduled_subscriptions = db.query(Subscription).filter(
+            Subscription.status == "scheduled",
+            Subscription.current_period_end.isnot(None),
+            Subscription.current_period_end <= now,
+        ).with_for_update().all()
+        for subscription in expired_scheduled_subscriptions:
+            subscription.status = "expired"
+
         # Start paid subscriptions whose verified payment was queued behind
         # a referral trial or another paid subscription period.
         scheduled_subscriptions = db.query(Subscription).filter(
@@ -71,6 +81,7 @@ def expire_due_subscriptions(db: Session) -> dict:
             "success": True,
             "expired_count": expired_count,
             "activated_scheduled_count": len(scheduled_subscriptions),
+            "expired_scheduled_count": len(expired_scheduled_subscriptions),
             "expired_trials_count": len(expired_trials),
             "checked_at": now.isoformat(),
         }

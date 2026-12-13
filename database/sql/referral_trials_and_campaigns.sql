@@ -8,6 +8,8 @@ ALTER TABLE creator_referral_codes
 
 ALTER TABLE accounts
     ADD COLUMN IF NOT EXISTS campaign_source_identifier VARCHAR(100);
+CREATE INDEX IF NOT EXISTS ix_accounts_campaign_source_identifier
+    ON accounts(campaign_source_identifier);
 
 CREATE TABLE IF NOT EXISTS campaign_referral_passes (
     id UUID PRIMARY KEY,

@@ -269,7 +269,7 @@ def process_card2crypto_payment(
         # 10. Activate the subscription.
         # --------------------------------------------------
 
-        subscription.status = "active"
+        subscription.status = "scheduled" if period_start > now else "active"
         subscription.provider = "card2crypto"
         subscription.current_period_start = period_start
         subscription.current_period_end = period_end

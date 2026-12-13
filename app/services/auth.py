@@ -35,7 +35,7 @@ from app.utils.auth import (
 
 from app.services.mailing_system.email_service import send_email
 from app.services.mailing_system.email_templates import registration_verification_email
-from app.services.creator_program import create_referral_attribution
+from app.services.referral_trials import apply_registration_referral, activate_registration_trial
 
 # -------------------------------------------------
 # EMAIL VERIFICATION SETTINGS
@@ -274,10 +274,11 @@ def register_account(
         db.add(account)
         db.flush()
 
-        # Validate and permanently bind any supplied creator referral code.
-        create_referral_attribution(
+        # Permanently bind the referral source and create a pending trial
+        # only when the registration pass grants trial days.
+        apply_registration_referral(
             db=db,
-            referred_account=account,
+            account=account,
             referral_code=referral_code,
         )
 
@@ -478,6 +479,9 @@ def verify_registration_code(
         account.email_verified = True
         account.email_verified_at = current_time
         account.status = "active"
+
+        # The trial clock begins only after successful email verification.
+        activate_registration_trial(db, account.id)
 
         # Mark verification code as used.
         verification.used_at = current_time

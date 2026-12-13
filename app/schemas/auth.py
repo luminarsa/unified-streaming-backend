@@ -122,16 +122,16 @@ class RegisterRequest(BaseModel):
     @field_validator("phone_number")
     @classmethod
     def validate_phone_number(cls, value: str) -> str:
-        value = re.sub(r"[\\s().-]", "", value.strip())
+        value = re.sub(r"[\s().-]", "", value.strip())
 
         # Accept common South African local and international dialling
         # formats, then persist one canonical E.164 representation.
-        digits = re.sub(r"\\D", "", value)
-        if re.fullmatch(r"0[1-9]\\d{8}", digits):
+        digits = re.sub(r"\D", "", value)
+        if re.fullmatch(r"0[1-9]\d{8}", digits):
             value = "+27" + digits[1:]
-        elif re.fullmatch(r"0027[1-9]\\d{8}", digits):
+        elif re.fullmatch(r"0027[1-9]\d{8}", digits):
             value = "+" + digits[2:]
-        elif value.startswith("+") and re.fullmatch(r"\\+[1-9]\\d{7,14}", value):
+        elif value.startswith("+") and re.fullmatch(r"\+[1-9]\d{7,14}", value):
             pass
         else:
             raise ValueError(

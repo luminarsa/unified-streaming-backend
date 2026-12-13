@@ -51,25 +51,9 @@ CREATE INDEX IF NOT EXISTS ix_referral_trials_source
 -- South African local 0XXXXXXXXX and 0027XXXXXXXXX forms become +27XXXXXXXXX.
 UPDATE accounts
 SET phone_number = CASE
-    WHEN regexp_replace(phone_number, '[^0-9]', '', 'g') ~ '^0[1-9][0-9]{8}
-CREATE UNIQUE INDEX IF NOT EXISTS uq_accounts_email_lower
-    ON accounts (LOWER(BTRIM(email)));
-CREATE UNIQUE INDEX IF NOT EXISTS uq_accounts_phone_number
-    ON accounts (phone_number)
-    WHERE phone_number IS NOT NULL AND BTRIM(phone_number) <> '';
-
-COMMIT;
-
+    WHEN regexp_replace(phone_number, '[^0-9]', '', 'g') ~ '^0[1-9][0-9]{8}$'
         THEN '+27' || substring(regexp_replace(phone_number, '[^0-9]', '', 'g') FROM 2)
-    WHEN regexp_replace(phone_number, '[^0-9]', '', 'g') ~ '^0027[1-9][0-9]{8}
-CREATE UNIQUE INDEX IF NOT EXISTS uq_accounts_email_lower
-    ON accounts (LOWER(BTRIM(email)));
-CREATE UNIQUE INDEX IF NOT EXISTS uq_accounts_phone_number
-    ON accounts (phone_number)
-    WHERE phone_number IS NOT NULL AND BTRIM(phone_number) <> '';
-
-COMMIT;
-
+    WHEN regexp_replace(phone_number, '[^0-9]', '', 'g') ~ '^0027[1-9][0-9]{8}$'
         THEN '+' || substring(regexp_replace(phone_number, '[^0-9]', '', 'g') FROM 3)
     WHEN phone_number LIKE '+%'
         THEN '+' || regexp_replace(phone_number, '[^0-9]', '', 'g')

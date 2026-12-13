@@ -10,6 +10,7 @@ from app.api.v1.administration_dependencies import get_current_admin
 from app.db.session import get_db
 from app.models.payment_transaction import PaymentTransaction
 from app.models.identity import Account
+from app.models.creator_program import CreatorReferralCode
 from app.models.referral_trial import CampaignReferralPass, ReferralTrial
 
 router = APIRouter(prefix="/admin/referral-passes", tags=["Administrator - Referral Campaigns"])
@@ -42,6 +43,8 @@ def create_campaign_referral_pass(payload: dict, _auth: dict = Depends(get_curre
                 raise ValueError()
         except ValueError:
             raise HTTPException(status_code=422, detail="expires_at must be an ISO-8601 timestamp with timezone.")
+    if db.query(CreatorReferralCode.id).filter(CreatorReferralCode.code == pass_code).first():
+        raise HTTPException(status_code=409, detail="This pass code is already assigned to a creator.")
     record = CampaignReferralPass(
         id=uuid.uuid4(), pass_code=pass_code, source_identifier=source_identifier,
         campaign_name=campaign_name, trial_days=trial_days, max_uses=max_uses,

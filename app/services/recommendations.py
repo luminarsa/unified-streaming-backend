@@ -526,7 +526,7 @@ def _get_entitled_platforms(
 
     subscription = db.query(Subscription).filter(
         Subscription.account_id == account_id,
-        Subscription.status == "active",
+        Subscription.status.in_(("active", "scheduled")),
         (Subscription.current_period_start == None) | (Subscription.current_period_start <= now),
         (Subscription.current_period_end == None) | (Subscription.current_period_end > now),
     ).order_by(Subscription.created_at.desc()).first()

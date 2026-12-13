@@ -52,6 +52,7 @@ class CreatorReferralCode(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     creator_id = Column(UUID(as_uuid=True), ForeignKey("creator_profiles.id", ondelete="CASCADE"), nullable=False, index=True)
     code = Column(String(30), nullable=False, unique=True)
+    trial_days = Column(Integer, nullable=False, default=3, server_default="3")
     is_active = Column(Boolean, nullable=False, default=True, server_default="true")
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     deactivated_at = Column(DateTime(timezone=True))

@@ -17,6 +17,7 @@ def apply_registration_referral(db: Session, account, referral_code: str | None)
     """Bind referral attribution at registration and create a pending trial if the code grants one."""
     code = _normalize_code(referral_code)
     if not code:
+        account.referral_code_used = None
         return None
 
     now = datetime.now(timezone.utc)
@@ -28,23 +29,28 @@ def apply_registration_referral(db: Session, account, referral_code: str | None)
     source_identifier = None
     if campaign:
         if not campaign.is_active or (campaign.expires_at and campaign.expires_at <= now):
-            raise HTTPException(status_code=422, detail="This referral pass is inactive or expired.")
+            account.referral_code_used = None
+            return None
         if campaign.max_uses is not None and campaign.uses_count >= campaign.max_uses:
-            raise HTTPException(status_code=422, detail="This referral pass has reached its usage limit.")
+            account.referral_code_used = None
+            return None
         campaign.uses_count += 1
         trial_days = campaign.trial_days
         source_identifier = campaign.source_identifier
         account.campaign_source_identifier = source_identifier
     else:
         # Existing creator referral codes retain their permanent creator attribution.
-        attribution = create_referral_attribution(db, account, code)
-        creator_code = db.query(CreatorReferralCode).filter(
+        creator_code = db.query(CreatorReferralCode).join(
+            __import__("app.models.creator_program", fromlist=["CreatorProfile"]).CreatorProfile,
+            __import__("app.models.creator_program", fromlist=["CreatorProfile"]).CreatorProfile.id == CreatorReferralCode.creator_id,
+        ).filter(
             CreatorReferralCode.code == code,
             CreatorReferralCode.is_active.is_(True),
         ).first()
         if not creator_code:
-            # create_referral_attribution raises for an invalid supplied code.
+            account.referral_code_used = None
             return None
+        attribution = create_referral_attribution(db, account, code)
         trial_days = int(getattr(creator_code, "trial_days", 3) or 0)
         source_identifier = f"creator:{code}"
         account.campaign_source_identifier = source_identifier

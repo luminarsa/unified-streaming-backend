@@ -36,7 +36,11 @@ def generate_creator_referral_code(db: Session, display_name: str) -> str:
         exists = db.query(CreatorReferralCode.id).filter(
             CreatorReferralCode.code == candidate
         ).first()
-        if not exists:
+        from app.models.referral_trial import CampaignReferralPass
+        campaign_exists = db.query(CampaignReferralPass.id).filter(
+            CampaignReferralPass.pass_code == candidate
+        ).first()
+        if not exists and not campaign_exists:
             return candidate
     raise ValueError("Could not generate a unique referral code. Please try again.")
 

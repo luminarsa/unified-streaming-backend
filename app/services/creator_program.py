@@ -1,4 +1,5 @@
 import re
+from app.core.timezone import now_sast
 import uuid
 import logging
 import secrets
@@ -232,7 +233,7 @@ def approve_creator_application(
     if plan.max_simultaneous_streams != 2:
         raise ValueError("HOUSEHOLD_PLUS must be configured for exactly 2 simultaneous streams.")
 
-    now = datetime.now(timezone.utc)
+    now = now_sast()
     paid_subscription = db.query(Subscription).filter(
         Subscription.account_id == application.account_id,
         Subscription.status == "active",

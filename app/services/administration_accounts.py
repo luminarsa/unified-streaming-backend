@@ -103,7 +103,7 @@ def get_admin_account_detail(db: Session, account_id: UUID) -> dict | None:
     if not account:
         return None
 
-    now = datetime.now(timezone.utc)
+    now = now_sast()
     rows = db.query(Subscription, Plan).join(
         Plan, Plan.id == Subscription.plan_id
     ).filter(

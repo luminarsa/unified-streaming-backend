@@ -39,7 +39,7 @@ def admin_campaign_overview(
 @router.get("")
 def admin_list_campaigns(
     search: str | None = Query(default=None, max_length=120),
-    status: Literal["active", "paused"] | None = Query(default=None),
+    status: Literal["active", "paused", "expired", "exhausted"] | None = Query(default=None),
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
     limit: int = Query(default=25, ge=1, le=100),

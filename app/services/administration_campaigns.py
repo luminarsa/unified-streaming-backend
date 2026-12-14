@@ -329,15 +329,22 @@ def get_campaign_performance(db: Session, campaign_id: uuid.UUID,
         Account.campaign_source_identifier == row.source_identifier,
         ReferralTrial.created_at >= start, ReferralTrial.created_at < end,
     ).group_by(func.date_trunc("day", ReferralTrial.created_at)).all()
-    paid = db.query(
-        func.date_trunc("day", PaymentTransaction.completed_at), func.count(func.distinct(PaymentTransaction.account_id))
-    ).join(Account, Account.id == PaymentTransaction.account_id).filter(
-        Account.campaign_source_identifier == row.source_identifier,
+    first_paid_subquery = db.query(
+        PaymentTransaction.account_id.label("account_id"),
+        func.min(PaymentTransaction.completed_at).label("first_paid_at"),
+    ).filter(
         PaymentTransaction.status == "completed",
         PaymentTransaction.transaction_type == "initial",
         PaymentTransaction.subscription_id.isnot(None),
-        PaymentTransaction.completed_at >= start, PaymentTransaction.completed_at < end,
-    ).group_by(func.date_trunc("day", PaymentTransaction.completed_at)).all()
+    ).group_by(PaymentTransaction.account_id).subquery()
+    paid = db.query(
+        func.date_trunc("day", first_paid_subquery.c.first_paid_at),
+        func.count(first_paid_subquery.c.account_id),
+    ).join(Account, Account.id == first_paid_subquery.c.account_id).filter(
+        Account.campaign_source_identifier == row.source_identifier,
+        first_paid_subquery.c.first_paid_at >= start,
+        first_paid_subquery.c.first_paid_at < end,
+    ).group_by(func.date_trunc("day", first_paid_subquery.c.first_paid_at)).all()
     for day, count in registrations:
         daily[day.date().isoformat()]["registrations"] = int(count)
     for day, count in trials:

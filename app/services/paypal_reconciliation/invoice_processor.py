@@ -1,4 +1,5 @@
 
+from app.core.timezone import now_sast
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 import calendar
@@ -133,7 +134,7 @@ def extract_payment_date(invoice: dict) -> datetime:
         except (ValueError, TypeError):
             continue
 
-    return datetime.now(timezone.utc)
+    return now_sast()
 
 
 # ---------------------------------------------------------

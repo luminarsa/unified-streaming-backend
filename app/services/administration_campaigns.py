@@ -5,7 +5,7 @@ import re
 import uuid
 
 from fastapi import HTTPException
-from sqlalchemy import case, func
+from sqlalchemy import case, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -124,6 +124,15 @@ def _metrics_for_sources(db: Session, sources: list[str], date_from=None, date_t
 
 def _campaign_data(row: CampaignReferralPass, metrics: dict | None = None) -> dict:
     metrics = metrics or {}
+    now = datetime.now(timezone.utc)
+    if not row.is_active:
+        campaign_status = "paused"
+    elif row.expires_at is not None and row.expires_at <= now:
+        campaign_status = "expired"
+    elif row.max_uses is not None and row.uses_count >= row.max_uses:
+        campaign_status = "exhausted"
+    else:
+        campaign_status = "active"
     return {
         "id": str(row.id),
         "campaign_name": row.campaign_name,
@@ -131,7 +140,7 @@ def _campaign_data(row: CampaignReferralPass, metrics: dict | None = None) -> di
         "source_identifier": row.source_identifier,
         "trial_days": row.trial_days,
         "is_active": row.is_active,
-        "status": "active" if row.is_active else "paused",
+        "status": campaign_status,
         "max_uses": row.max_uses,
         "uses_count": row.uses_count,
         "remaining_uses": max(row.max_uses - row.uses_count, 0) if row.max_uses is not None else None,
@@ -196,10 +205,28 @@ def list_campaigns(db: Session, search: str | None, status: str | None,
             | CampaignReferralPass.pass_code.ilike(term)
             | CampaignReferralPass.source_identifier.ilike(term)
         )
+    now = datetime.now(timezone.utc)
     if status == "active":
-        query = query.filter(CampaignReferralPass.is_active.is_(True))
+        query = query.filter(
+            CampaignReferralPass.is_active.is_(True),
+            or_(CampaignReferralPass.expires_at.is_(None), CampaignReferralPass.expires_at > now),
+            or_(CampaignReferralPass.max_uses.is_(None), CampaignReferralPass.uses_count < CampaignReferralPass.max_uses),
+        )
     elif status == "paused":
         query = query.filter(CampaignReferralPass.is_active.is_(False))
+    elif status == "expired":
+        query = query.filter(
+            CampaignReferralPass.is_active.is_(True),
+            CampaignReferralPass.expires_at.isnot(None),
+            CampaignReferralPass.expires_at <= now,
+        )
+    elif status == "exhausted":
+        query = query.filter(
+            CampaignReferralPass.is_active.is_(True),
+            or_(CampaignReferralPass.expires_at.is_(None), CampaignReferralPass.expires_at > now),
+            CampaignReferralPass.max_uses.isnot(None),
+            CampaignReferralPass.uses_count >= CampaignReferralPass.max_uses,
+        )
     total = query.count()
     rows = query.order_by(CampaignReferralPass.created_at.desc()).offset(offset).limit(limit).all()
     metrics = _metrics_for_sources(db, [row.source_identifier for row in rows], date_from, date_to)
@@ -366,8 +393,10 @@ def get_campaign_overview(db: Session) -> dict:
     revenue = defaultdict(lambda: Decimal("0"))
     totals = {
         "campaigns_total": len(rows),
-        "campaigns_active": sum(1 for row in rows if row.is_active),
-        "campaigns_paused": sum(1 for row in rows if not row.is_active),
+        "campaigns_active": sum(1 for row in rows if _campaign_data(row)["status"] == "active"),
+        "campaigns_paused": sum(1 for row in rows if _campaign_data(row)["status"] == "paused"),
+        "campaigns_expired": sum(1 for row in rows if _campaign_data(row)["status"] == "expired"),
+        "campaigns_exhausted": sum(1 for row in rows if _campaign_data(row)["status"] == "exhausted"),
         "registrations": 0,
         "verified_signups": 0,
         "trials_issued": 0,

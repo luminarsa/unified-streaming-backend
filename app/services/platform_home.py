@@ -1,4 +1,5 @@
 
+from app.core.timezone import now_sast, today_sast
 import asyncio
 import logging
 
@@ -639,7 +640,7 @@ class PlatformHomeService:
                 else "first_air_date.lte"
             )
 
-            params[date_field] = date.today().isoformat()
+            params[date_field] = today_sast().isoformat()
 
         self._apply_overrides(
             params,

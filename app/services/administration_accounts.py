@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from app.core.timezone import now_sast
 from decimal import Decimal
 from uuid import UUID
 
@@ -74,7 +75,7 @@ def list_admin_accounts(
 
     total = query.count()
     accounts = query.order_by(Account.created_at.desc()).offset(offset).limit(limit).all()
-    now = datetime.now(timezone.utc)
+    now = now_sast()
     items = []
     for account in accounts:
         active_count = db.query(func.count(Subscription.id)).filter(
@@ -102,7 +103,7 @@ def get_admin_account_detail(db: Session, account_id: UUID) -> dict | None:
     if not account:
         return None
 
-    now = datetime.now(timezone.utc)
+    now = now_sast()
     rows = db.query(Subscription, Plan).join(
         Plan, Plan.id == Subscription.plan_id
     ).filter(

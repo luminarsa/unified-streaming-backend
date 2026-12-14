@@ -5,10 +5,12 @@ import secrets
 import jwt
 from uuid import UUID
 from dotenv import load_dotenv
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+
+from app.core.timezone import now_sast
 
 from app.models.identity import Account, AuthSession
 
@@ -58,10 +60,6 @@ def verify_password(password: str, encoded: str) -> bool:
         return False
 
 
-def now_utc() -> datetime:
-    return datetime.now(timezone.utc)
-
-
 def hash_token(raw_token: str) -> str:
     return hashlib.sha256(
         raw_token.encode("utf-8")
@@ -72,7 +70,7 @@ def issue_access_token(
     account_id: UUID,
     profile_id: UUID | None = None,
 ) -> tuple[str, str, datetime]:
-    issued_at = now_utc()
+    issued_at = now_sast()
     expires_at = issued_at + timedelta(days=SESSION_DAYS)
 
     payload = {
@@ -128,7 +126,7 @@ def decode_access_token(db: Session, raw_token: str) -> dict:
         select(AuthSession).where(
             AuthSession.token_hash == hash_token(raw_token),
             AuthSession.revoked_at.is_(None),
-            AuthSession.expires_at > now_utc(),
+            AuthSession.expires_at > now_sast(),
         )
     )
 

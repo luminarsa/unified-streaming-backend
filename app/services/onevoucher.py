@@ -1,4 +1,5 @@
 import calendar
+from app.core.timezone import now_sast
 import hashlib
 import hmac
 import re
@@ -333,7 +334,7 @@ def redeem_onevoucher(db: Session, account_id: UUID, transaction_id: UUID, pin: 
         db.add(registry_entry)
         db.flush()
 
-        now = datetime.now(timezone.utc)
+        now = now_sast()
         period_start, period_end = calculate_queued_subscription_period(
             db=db,
             account_id=account_id,

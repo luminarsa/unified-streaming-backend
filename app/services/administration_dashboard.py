@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from app.core.timezone import now_sast
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -50,7 +51,7 @@ def _distinct_count(db: Session, column, *filters) -> int:
 
 def get_admin_dashboard_home(db: Session, limit: int = 10) -> dict:
     """Return a platform-wide snapshot plus a small set of recent records."""
-    now = datetime.now(timezone.utc)
+    now = now_sast()
     today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
     month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     thirty_days_ago = now - timedelta(days=30)

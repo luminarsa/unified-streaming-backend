@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+from app.core.timezone import today_sast
 from typing import Literal
 from uuid import UUID
 
@@ -106,8 +107,8 @@ def admin_list_campaign_registrations(
 @router.get("/{campaign_id}/performance")
 def admin_campaign_performance(
     campaign_id: UUID,
-    date_from: date = Query(default_factory=lambda: date.today() - timedelta(days=29)),
-    date_to: date = Query(default_factory=date.today),
+    date_from: date = Query(default_factory=lambda: today_sast() - timedelta(days=29)),
+    date_to: date = Query(default_factory=today_sast),
     _auth: dict = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):

@@ -1,4 +1,5 @@
 
+from app.core.timezone import now_sast
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from uuid import UUID
@@ -149,7 +150,7 @@ def get_available_plan(db: Session, plan_id: UUID) -> dict:
 # ---------------------------------------------------------
 
 def subscription_has_access(subscription: Subscription) -> bool:
-    now = datetime.now(timezone.utc)
+    now = now_sast()
 
     if subscription.status not in ("active", "scheduled"):
         return False
@@ -179,7 +180,7 @@ def get_account_subscription(
     db: Session,
     account_id: UUID,
 ) -> dict:
-    now = datetime.now(timezone.utc)
+    now = now_sast()
     active_trial = db.query(ReferralTrial).filter(
         ReferralTrial.account_id == account_id,
         ReferralTrial.status == "active",
@@ -250,7 +251,7 @@ def request_subscription(
             detail="This plan is not currently available.",
         )
 
-    now = datetime.now(timezone.utc)
+    now = now_sast()
 
     existing_subscriptions = db.scalars(
         select(Subscription)

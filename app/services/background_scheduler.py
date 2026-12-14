@@ -1,4 +1,5 @@
 
+from app.core.timezone import now_sast
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
@@ -155,7 +156,7 @@ async def creator_payout_loop():
     """Create one idempotent payout batch every Friday after 17:00 SAST."""
     sast = ZoneInfo("Africa/Johannesburg")
     while True:
-        now = datetime.now(sast)
+        now = now_sast()
         if now.weekday() == 4 and (now.hour, now.minute) >= (17, 0):
             batch_key = "creator-payout-" + now.strftime("%Y-%m-%d")
             db = SessionLocal()

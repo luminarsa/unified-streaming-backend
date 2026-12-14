@@ -9,6 +9,8 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from app.core.timezone import now_sast
+
 from app.models.identity import (
     Account,
     Profile,
@@ -28,7 +30,6 @@ from app.utils.auth import (
     hash_password,
     verify_password,
     hash_token,
-    now_utc,
 )
 
 
@@ -125,7 +126,7 @@ def register_device(
     Existing device names and confirmation status are preserved.
     """
 
-    current_time = now_utc()
+    current_time = now_sast()
 
     statement = (
         insert(RegisteredDevice)
@@ -256,7 +257,7 @@ def rename_registered_device(
 
     device.device_name = device_name
     device.is_name_confirmed = True
-    device.updated_at = now_utc()
+    device.updated_at = now_sast()
 
     db.commit()
     db.refresh(device)
@@ -313,7 +314,7 @@ def create_profile_lock_pin(
 
         account.profile_lock_pin_encrypted = encrypt_profile_lock_pin(pin)
 
-        account.profile_lock_pin_updated_at = now_utc()
+        account.profile_lock_pin_updated_at = now_sast()
 
         db.commit()
         db.refresh(account)
@@ -354,7 +355,7 @@ def change_profile_lock_pin(
         )
 
     account.profile_lock_pin_hash = hash_profile_lock_pin(new_pin)
-    account.profile_lock_pin_updated_at = now_utc()
+    account.profile_lock_pin_updated_at = now_sast()
 
     db.commit()
     db.refresh(account)
@@ -414,7 +415,7 @@ def verify_profile_lock_pin(
         device_id=device.id,
         grant_hash=hash_token(raw_grant),
         operation=operation,
-        expires_at=now_utc() + timedelta(
+        expires_at=now_sast() + timedelta(
             minutes=PROFILE_LOCK_GRANT_EXPIRY_MINUTES
         ),
     )
@@ -467,7 +468,7 @@ def set_device_profile_lock(
                 ),
                 ProfileLockAuthorizationGrant.operation == PROFILE_LOCK_OPERATION,
                 ProfileLockAuthorizationGrant.used_at.is_(None),
-                ProfileLockAuthorizationGrant.expires_at > now_utc(),
+                ProfileLockAuthorizationGrant.expires_at > now_sast(),
             )
             .with_for_update()
         ).scalar_one_or_none()
@@ -492,9 +493,9 @@ def set_device_profile_lock(
                     detail="The selected profile does not belong to this account.",
                 )
 
-        grant.used_at = now_utc()
+        grant.used_at = now_sast()
         device.locked_profile_id = profile_id
-        device.updated_at = now_utc()
+        device.updated_at = now_sast()
 
         db.commit()
         db.refresh(device)

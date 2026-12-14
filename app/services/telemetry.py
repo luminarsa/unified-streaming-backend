@@ -1,4 +1,5 @@
 
+from app.core.timezone import now_sast
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID
@@ -404,7 +405,7 @@ def record_viewing_event(
             detail="Movie events cannot contain episode numbers.",
         )
 
-    now = datetime.now(timezone.utc)
+    now = now_sast()
 
     event_values = {
         "id": UUID(int=0),  # Replaced below with a generated UUID.

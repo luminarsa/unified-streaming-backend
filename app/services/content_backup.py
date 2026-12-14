@@ -1,4 +1,5 @@
 from uuid import UUID
+from app.core.timezone import now_sast
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -57,7 +58,7 @@ ALLOWED_OVERRIDES = {
 def _subscription_has_access(subscription) -> bool:
     """Check whether a subscription currently grants access."""
 
-    now = datetime.now(timezone.utc)
+    now = now_sast()
 
     if subscription.status != "active":
         return False
@@ -137,7 +138,7 @@ def _get_continue_watching_results(
       never displayed in Continue Watching.
     """
 
-    cutoff = datetime.now(timezone.utc) - timedelta(days=3)
+    cutoff = now_sast() - timedelta(days=3)
 
     # Fetch the five most recently watched distinct titles first,
     # regardless of whether they are completed or unfinished.

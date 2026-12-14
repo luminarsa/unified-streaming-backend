@@ -1,4 +1,5 @@
 from uuid import UUID
+from app.core.timezone import now_sast
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -65,7 +66,7 @@ ALLOWED_OVERRIDES = {
 def _subscription_has_access(subscription) -> bool:
     """Check whether a subscription currently grants access."""
 
-    now = datetime.now(timezone.utc)
+    now = now_sast()
 
     if subscription.status not in ("active", "scheduled"):
         return False
@@ -145,7 +146,7 @@ def _get_continue_watching_results(
       never displayed in Continue Watching.
     """
 
-    cutoff = datetime.now(timezone.utc) - timedelta(days=3)
+    cutoff = now_sast() - timedelta(days=3)
 
     # Fetch the five most recently watched distinct titles first,
     # regardless of whether they are completed or unfinished.
@@ -1565,7 +1566,7 @@ def _get_unified_continue_watching(
         .limit(5)
     ).all()
 
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=72)
+    cutoff = now_sast() - timedelta(hours=72)
 
     eligible = []
 
@@ -1699,7 +1700,7 @@ def _get_home_access_status(db: Session, account_id: UUID) -> dict:
     Return the account's effective access state and relevant paid
     subscription/trial record for the home-screen notification.
     """
-    now = datetime.now(timezone.utc)
+    now = now_sast()
     subscriptions = db.scalars(
         select(Subscription)
         .where(Subscription.account_id == account_id)
@@ -1874,7 +1875,7 @@ def get_unified_home(
     discovery collections from TMDB.
     """
 
-    now = datetime.now(timezone.utc)
+    now = now_sast()
     access_status = _get_home_access_status(db, account_id)
 
     # -----------------------------------------------------

@@ -4,7 +4,6 @@ import hmac
 import hashlib
 import secrets
 from datetime import timedelta, timezone
-from zoneinfo import ZoneInfo
 from datetime import timedelta
 from uuid import UUID
 
@@ -24,11 +23,12 @@ from app.models.commercial import (
     Subscription,
     Plan,
 )
+from app.core.timezone import SAST, now_sast
+
 from app.utils.auth import (
     hash_password,
     hash_token,
     issue_access_token,
-    now_utc,
     verify_password,
     decode_access_token,
 )
@@ -52,7 +52,6 @@ VERIFICATION_PURPOSE = "registration"
 # SOUTH AFRICAN TIMEZONE
 # -------------------------------------------------
 
-SAST = ZoneInfo("Africa/Johannesburg")
 
 # -------------------------------------------------
 # PASSWORD RESET SETTINGS
@@ -206,7 +205,7 @@ def create_registration_verification(
             account_id=account.id,
             code=code,
         ),
-        expires_at=now_utc() + timedelta(
+        expires_at=now_sast() + timedelta(
             minutes=VERIFICATION_EXPIRY_MINUTES
         ),
         attempts=0,
@@ -375,7 +374,7 @@ def verify_registration_code(
     """
 
     email = email.strip().lower()
-    current_time = now_utc().astimezone(timezone.utc)
+    current_time = now_sast()
 
     # ---------------------------------------------
     # 1. Find account
@@ -531,7 +530,7 @@ def resend_registration_code(
     """Invalidate the previous code and send a new one."""
 
     email = email.strip().lower()
-    current_time = now_utc()
+    current_time = now_sast()
 
     # ---------------------------------------------
     # 1. Find pending account
@@ -684,7 +683,7 @@ def login_account(
             token_hash=token_hash_value,
             active_profile_id=None,
             expires_at=expires_at,
-            last_seen_at=now_utc(),
+            last_seen_at=now_sast(),
         )
 
         db.add(session)
@@ -716,7 +715,7 @@ def request_password_reset(
     """
 
     email = email.strip().lower()
-    current_time = now_utc().astimezone(timezone.utc)
+    current_time = now_sast()
 
     # ---------------------------------------------
     # 1. Find account
@@ -861,7 +860,7 @@ def reset_account_password(
 
     email = email.strip().lower()
     verification_code = verification_code.strip()
-    current_time = now_utc().astimezone(timezone.utc)
+    current_time = now_sast()
 
     try:
         # 1. Find account
@@ -1016,7 +1015,7 @@ def create_profile(
     # 2. VALIDATE AUTHENTICATION SESSION
     # ---------------------------------------------
 
-    current_time = now_utc().astimezone(timezone.utc)
+    current_time = now_sast()
 
     session = db.scalar(
         select(AuthSession).where(
@@ -1294,14 +1293,14 @@ def select_profile(
             token_hash=new_token_hash,
             active_profile_id=profile.id,
             expires_at=expires_at,
-            last_seen_at=now_utc(),
+            last_seen_at=now_sast(),
         )
 
         # -----------------------------------------
         # 7. Revoke previous account-level session
         # -----------------------------------------
 
-        old_session.revoked_at = now_utc()
+        old_session.revoked_at = now_sast()
         old_session.revoked_reason = "profile_selected"
 
         db.add(new_session)

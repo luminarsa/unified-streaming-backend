@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from app.core.timezone import now_sast
 from decimal import Decimal
 from uuid import UUID
 
@@ -88,7 +89,7 @@ def get_account_profiles(
         )
 
     # Update device last-seen timestamp.
-    device.last_seen_at = datetime.now(timezone.utc)
+    device.last_seen_at = now_sast()
     db.commit()
 
     # ---------------------------------------------
@@ -159,7 +160,7 @@ def get_account_profiles(
         .all()
     )
 
-    now = datetime.now(timezone.utc)
+    now = now_sast()
     active_trial = db.query(ReferralTrial).filter(
         ReferralTrial.account_id == account_id,
         ReferralTrial.status == "active",
@@ -380,7 +381,7 @@ def get_web_account_profiles(
         .all()
     )
 
-    now = datetime.now(timezone.utc)
+    now = now_sast()
     active_trial = db.query(ReferralTrial).filter(
         ReferralTrial.account_id == account_id,
         ReferralTrial.status == "active",
@@ -692,7 +693,7 @@ def get_account_subscription_management(
         .all()
     )
 
-    now = datetime.now(timezone.utc)
+    now = now_sast()
 
     def has_subscription_access(subscription):
         if subscription.status != "active":

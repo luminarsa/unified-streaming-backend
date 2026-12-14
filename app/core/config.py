@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
 
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/streaming_demo"
+    timezone: str = "Africa/Johannesburg"
 
     # Dedicated signing key for administrator JWTs. Must differ from JWT_SECRET_KEY.
     admin_jwt_secret: str = ""

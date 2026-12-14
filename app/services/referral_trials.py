@@ -77,7 +77,7 @@ def activate_registration_trial(db: Session, account_id):
     ).with_for_update().first()
     if not trial:
         return None
-    now = datetime.now(timezone.utc)
+    now = now_sast()
     trial.started_at = now
     trial.expires_at = now + timedelta(days=trial.trial_days)
     trial.status = "active"

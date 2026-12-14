@@ -1,4 +1,5 @@
 
+from app.core.timezone import now_sast
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -64,7 +65,7 @@ def get_platform_search_entitlements(
     # 2. CHECK REFERRAL TRIAL OR ACTIVE SUBSCRIPTION
     # ---------------------------------------------------------
 
-    now = datetime.now(timezone.utc)
+    now = now_sast()
     trial = db.query(ReferralTrial).filter(
         ReferralTrial.account_id == account_id,
         ReferralTrial.status == "active",

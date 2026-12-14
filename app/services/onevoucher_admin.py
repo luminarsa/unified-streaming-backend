@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from app.core.timezone import now_sast
+from app.core.timezone import SAST, now_sast
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -283,11 +283,11 @@ def search_onevoucher_admin_history(
         ))
 
     if start_date:
-        start_at = datetime.combine(start_date, time.min, tzinfo=timezone.utc)
+        start_at = datetime.combine(start_date, time.min, tzinfo=SAST)
         query = query.filter(OneVoucherPayment.reviewed_at >= start_at)
     if end_date:
         end_exclusive = datetime.combine(
-            end_date + timedelta(days=1), time.min, tzinfo=timezone.utc
+            end_date + timedelta(days=1), time.min, tzinfo=SAST
         )
         query = query.filter(OneVoucherPayment.reviewed_at < end_exclusive)
 

@@ -105,3 +105,22 @@ def test_home_access_status_prefers_active_trial_over_expired_subscription():
     assert result["message"] is None
     assert result["has_access"] is True
     assert result["trial"]["status"] == "active"
+
+
+def test_home_access_status_reports_latest_expired_paid_period_after_trial():
+    now = datetime.now(timezone.utc)
+    subscription, plan = _expired_subscription(now)
+    subscription.current_period_end = now - timedelta(days=1)
+    trial = SimpleNamespace(
+        id=uuid4(),
+        status="expired",
+        trial_days=3,
+        started_at=now - timedelta(days=40),
+        expires_at=now - timedelta(days=35),
+    )
+    db = _FakeDB([subscription], [None, trial], plan)
+
+    result = _get_home_access_status(db, uuid4())
+
+    assert result["access_status"] == "subscription_expired"
+    assert result["message"] == "Your subscription has expired."

@@ -1,4 +1,5 @@
 import secrets
+from app.core.timezone import now_sast
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
@@ -18,7 +19,7 @@ LOCKOUT_MINUTES = 15
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return now_sast()
 
 
 def _admin_signing_secret() -> str:

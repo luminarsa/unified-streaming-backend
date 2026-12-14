@@ -17,7 +17,7 @@ from app.models.payment_transaction import PaymentTransaction
 from app.models.referral_trial import CampaignReferralPass, ReferralTrial
 
 
-def _utc_bounds(date_from: date | None, date_to: date | None):
+def _sast_bounds(date_from: date | None, date_to: date | None):
     start = datetime.combine(date_from, time.min, tzinfo=SAST) if date_from else None
     end = datetime.combine(date_to + timedelta(days=1), time.min, tzinfo=SAST) if date_to else None
     if start and end and end <= start:
@@ -40,7 +40,7 @@ def _audit(db: Session, admin_id, action: str, details: dict):
 def _metrics_for_sources(db: Session, sources: list[str], date_from=None, date_to=None) -> dict:
     if not sources:
         return {}
-    start, end = _utc_bounds(date_from, date_to)
+    start, end = _sast_bounds(date_from, date_to)
     account_filters = [Account.campaign_source_identifier.in_(sources)]
     if start:
         account_filters.append(Account.created_at >= start)
@@ -213,7 +213,7 @@ def create_campaign(db: Session, payload, admin_id) -> dict:
 def list_campaigns(db: Session, search: str | None, status: str | None,
                    date_from: date | None, date_to: date | None,
                    limit: int, offset: int) -> dict:
-    _utc_bounds(date_from, date_to)
+    _sast_bounds(date_from, date_to)
     query = db.query(CampaignReferralPass)
     if search:
         term = f"%{search.strip()}%"
@@ -310,7 +310,7 @@ def list_campaign_registrations(db: Session, campaign_id: uuid.UUID,
     row = db.query(CampaignReferralPass).filter(CampaignReferralPass.id == campaign_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Campaign was not found.")
-    start, end = _utc_bounds(date_from, date_to)
+    start, end = _sast_bounds(date_from, date_to)
     paid_subquery = db.query(
         PaymentTransaction.account_id.label("account_id"),
         func.min(PaymentTransaction.completed_at).label("first_paid_at"),
@@ -359,7 +359,7 @@ def get_campaign_performance(db: Session, campaign_id: uuid.UUID,
         raise HTTPException(status_code=404, detail="Campaign was not found.")
     if (date_to - date_from).days > 365:
         raise HTTPException(status_code=422, detail="Performance date range cannot exceed 366 days.")
-    start, end = _utc_bounds(date_from, date_to)
+    start, end = _sast_bounds(date_from, date_to)
     daily = defaultdict(lambda: {"registrations": 0, "trials_issued": 0, "paid_conversions": 0})
     registrations = db.query(
         func.date_trunc("day", Account.created_at), func.count(Account.id)

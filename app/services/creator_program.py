@@ -444,7 +444,7 @@ def claim_creator_milestone_bonus(db: Session, account_id, bonus_id):
         raise HTTPException(status_code=409, detail="This milestone bonus has already been claimed or is no longer claimable.")
 
     bonus.status = "available"
-    bonus.claimed_at = datetime.now(timezone.utc)
+    bonus.claimed_at = now_sast()
     db.add(CreatorAuditLog(
         creator_id=creator.id,
         account_id=account_id,
@@ -621,7 +621,7 @@ def defer_creator_benefit_for_paid_subscription(
 
 def process_creator_benefit_renewals(db: Session) -> dict:
     """Process due 30-day creator benefit periods; safe to run repeatedly."""
-    now = datetime.now(timezone.utc)
+    now = now_sast()
 
     # Activate queued complimentary subscriptions only when their start date arrives.
     queued = db.query(CreatorBenefitPeriod).filter(
@@ -1334,12 +1334,12 @@ def mark_creator_payout_paid(db: Session, payout_item_id, payout_method: str, pa
             ).with_for_update().first()
             if bonus and bonus.status == "reserved":
                 bonus.status = "paid"
-                bonus.paid_at = datetime.now(timezone.utc)
+                bonus.paid_at = now_sast()
 
     item.status = "paid"
     item.payout_method = payout_method
     item.payout_reference = payout_reference.strip()
-    item.paid_at = datetime.now(timezone.utc)
+    item.paid_at = now_sast()
 
     db.flush()
 
@@ -1356,7 +1356,7 @@ def mark_creator_payout_paid(db: Session, payout_item_id, payout_method: str, pa
     ).count()
     if batch and remaining == 0:
         batch.status = "completed"
-        batch.completed_at = datetime.now(timezone.utc)
+        batch.completed_at = now_sast()
 
     db.flush()
     db.commit()
@@ -1398,7 +1398,7 @@ def export_creator_payout_batch_csv(db: Session, batch_id) -> str:
 
     if batch.status == "prepared":
         batch.status = "exported"
-        batch.exported_at = datetime.now(timezone.utc)
+        batch.exported_at = now_sast()
         db.commit()
 
     return output.getvalue()
@@ -1545,7 +1545,7 @@ def reject_creator_application(db: Session, application_id, reviewer_account_id,
 
     application.status = "rejected"
     application.reviewed_by_account_id = reviewer_account_id
-    application.reviewed_at = datetime.now(timezone.utc)
+    application.reviewed_at = now_sast()
     application.review_notes = (review_notes or "").strip() or None
 
     db.add(CreatorAuditLog(
@@ -1566,7 +1566,7 @@ def suspend_creator(db: Session, creator_id, reason: str, actor_account_id=None)
         raise ValueError("Creator profile was not found.")
 
     creator.status = "suspended"
-    creator.suspended_at = datetime.now(timezone.utc)
+    creator.suspended_at = now_sast()
 
     benefit_subscriptions = db.query(Subscription).filter(
         Subscription.account_id == creator.account_id,
@@ -1582,7 +1582,7 @@ def suspend_creator(db: Session, creator_id, reason: str, actor_account_id=None)
     ).all()
     for code in codes:
         code.is_active = False
-        code.deactivated_at = datetime.now(timezone.utc)
+        code.deactivated_at = now_sast()
 
     db.add(CreatorAuditLog(
         creator_id=creator.id,

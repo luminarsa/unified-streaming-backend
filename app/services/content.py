@@ -1823,7 +1823,16 @@ def _get_home_access_status(db: Session, account_id: UUID) -> dict:
     elif has_active_trial:
         access_status = "trial_active"
         message = None
-    elif expired_trial is not None:
+    elif expired_trial is not None and (
+        expired_subscription is None
+        or (
+            expired_trial.expires_at is not None
+            and expired_trial.expires_at >= (
+                expired_subscription.current_period_end
+                or expired_subscription.created_at
+            )
+        )
+    ):
         access_status = "trial_expired"
         message = "Your free trial has expired."
     elif expired_subscription is not None:

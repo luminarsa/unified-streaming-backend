@@ -4,7 +4,6 @@ import hmac
 import hashlib
 import secrets
 from datetime import timedelta, timezone
-from zoneinfo import ZoneInfo
 from datetime import timedelta
 from uuid import UUID
 
@@ -53,7 +52,6 @@ VERIFICATION_PURPOSE = "registration"
 # SOUTH AFRICAN TIMEZONE
 # -------------------------------------------------
 
-SAST = ZoneInfo("Africa/Johannesburg")
 
 # -------------------------------------------------
 # PASSWORD RESET SETTINGS
@@ -376,7 +374,7 @@ def verify_registration_code(
     """
 
     email = email.strip().lower()
-    current_time = now_sast().astimezone(timezone.utc)
+    current_time = now_sast()
 
     # ---------------------------------------------
     # 1. Find account
@@ -717,7 +715,7 @@ def request_password_reset(
     """
 
     email = email.strip().lower()
-    current_time = now_sast().astimezone(timezone.utc)
+    current_time = now_sast()
 
     # ---------------------------------------------
     # 1. Find account
@@ -862,7 +860,7 @@ def reset_account_password(
 
     email = email.strip().lower()
     verification_code = verification_code.strip()
-    current_time = now_sast().astimezone(timezone.utc)
+    current_time = now_sast()
 
     try:
         # 1. Find account
@@ -1017,7 +1015,7 @@ def create_profile(
     # 2. VALIDATE AUTHENTICATION SESSION
     # ---------------------------------------------
 
-    current_time = now_sast().astimezone(timezone.utc)
+    current_time = now_sast()
 
     session = db.scalar(
         select(AuthSession).where(

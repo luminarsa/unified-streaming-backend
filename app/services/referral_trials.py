@@ -1,4 +1,5 @@
 import re
+from app.core.timezone import now_sast
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
@@ -20,7 +21,7 @@ def apply_registration_referral(db: Session, account, referral_code: str | None)
         account.referral_code_used = None
         return None
 
-    now = datetime.now(timezone.utc)
+    now = now_sast()
     campaign = db.query(CampaignReferralPass).filter(
         CampaignReferralPass.pass_code == code
     ).with_for_update().first()

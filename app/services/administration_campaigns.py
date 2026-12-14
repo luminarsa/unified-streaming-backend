@@ -73,6 +73,18 @@ def _metrics_for_sources(db: Session, sources: list[str], date_from=None, date_t
         *paid_filters
     ).group_by(Account.campaign_source_identifier).all()
 
+    trial_paid = db.query(
+        Account.campaign_source_identifier,
+        func.count(func.distinct(Account.id)),
+    ).join(ReferralTrial, ReferralTrial.account_id == Account.id).join(
+        PaymentTransaction, PaymentTransaction.account_id == Account.id
+    ).filter(
+        *account_filters,
+        PaymentTransaction.status == "completed",
+        PaymentTransaction.transaction_type == "initial",
+        PaymentTransaction.subscription_id.isnot(None),
+    ).group_by(Account.campaign_source_identifier).all()
+
     revenue_filters = [
         Account.campaign_source_identifier.in_(sources),
         PaymentTransaction.status == "completed",
@@ -97,6 +109,7 @@ def _metrics_for_sources(db: Session, sources: list[str], date_from=None, date_t
         "trials_issued": 0,
         "active_trials": 0,
         "paid_conversions": 0,
+        "trial_paid_conversions": 0,
         "revenue_by_currency": {},
     })
     for source, total, verified in registrations:
@@ -107,6 +120,8 @@ def _metrics_for_sources(db: Session, sources: list[str], date_from=None, date_t
         result[source]["active_trials"] = int(active or 0)
     for source, total in paid:
         result[source]["paid_conversions"] = int(total or 0)
+    for source, total in trial_paid:
+        result[source]["trial_paid_conversions"] = int(total or 0)
     for source, currency, amount in revenue_rows:
         result[source]["revenue_by_currency"][currency] = str(amount or Decimal("0"))
     for source, values in result.items():
@@ -116,7 +131,7 @@ def _metrics_for_sources(db: Session, sources: list[str], date_from=None, date_t
             if registrations_count else 0
         )
         values["trial_to_paid_conversion_percent"] = (
-            round(values["paid_conversions"] * 100 / values["trials_issued"], 2)
+            round(values["trial_paid_conversions"] * 100 / values["trials_issued"], 2)
             if values["trials_issued"] else 0
         )
     return dict(result)
@@ -152,6 +167,7 @@ def _campaign_data(row: CampaignReferralPass, metrics: dict | None = None) -> di
         "trials_issued": metrics.get("trials_issued", 0),
         "active_trials": metrics.get("active_trials", 0),
         "paid_conversions": metrics.get("paid_conversions", 0),
+        "trial_paid_conversions": metrics.get("trial_paid_conversions", 0),
         "signup_to_paid_conversion_percent": metrics.get("signup_to_paid_conversion_percent", 0),
         "trial_to_paid_conversion_percent": metrics.get("trial_to_paid_conversion_percent", 0),
         "revenue_by_currency": metrics.get("revenue_by_currency", {}),
@@ -402,10 +418,11 @@ def get_campaign_overview(db: Session) -> dict:
         "trials_issued": 0,
         "active_trials": 0,
         "paid_conversions": 0,
+        "trial_paid_conversions": 0,
     }
     for row in rows:
         item = metrics.get(row.source_identifier, {})
-        for key in ("registrations", "verified_signups", "trials_issued", "active_trials", "paid_conversions"):
+        for key in ("registrations", "verified_signups", "trials_issued", "active_trials", "paid_conversions", "trial_paid_conversions"):
             totals[key] += int(item.get(key, 0))
         for currency, amount in item.get("revenue_by_currency", {}).items():
             revenue[currency] += Decimal(amount)

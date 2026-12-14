@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from app.core.timezone import now_sast
 from decimal import Decimal
 from uuid import UUID
 
@@ -88,7 +89,7 @@ def get_account_profiles(
         )
 
     # Update device last-seen timestamp.
-    device.last_seen_at = datetime.now(timezone.utc)
+    device.last_seen_at = now_sast()
     db.commit()
 
     # ---------------------------------------------

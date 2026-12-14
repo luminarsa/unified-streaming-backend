@@ -1,4 +1,5 @@
 
+from app.core.timezone import now_sast
 import logging
 import json
 
@@ -412,7 +413,7 @@ def refresh_lumina_cache(db: Session) -> dict:
     3. Save results into the existing Redis cache keys.
     """
 
-    refresh_started_at = datetime.now(timezone.utc)
+    refresh_started_at = now_sast()
 
     logger.info(
         "LUMINA CACHE REFRESH | Process started | time=%s",
@@ -509,7 +510,7 @@ def refresh_lumina_cache(db: Session) -> dict:
         else:
             refresh_status = "success"
 
-        refresh_completed_at = datetime.now(timezone.utc)
+        refresh_completed_at = now_sast()
 
         logger.info(
             "LUMINA CACHE REFRESH | Completed | "

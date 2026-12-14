@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from app.core.timezone import now_sast
 from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -25,7 +26,7 @@ class EntitlementService:
         if not platform:
             return AccessDecision(False, "PLATFORM_NOT_FOUND")
 
-        now = datetime.now(timezone.utc)
+        now = now_sast()
         # A verified referral trial grants all currently active Lumina
         # sub-platforms, independent of the customer's eventual paid plan.
         trial = db.scalar(select(ReferralTrial).where(

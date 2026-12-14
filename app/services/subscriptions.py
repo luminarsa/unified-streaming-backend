@@ -180,7 +180,7 @@ def get_account_subscription(
     db: Session,
     account_id: UUID,
 ) -> dict:
-    now = datetime.now(timezone.utc)
+    now = now_sast()
     active_trial = db.query(ReferralTrial).filter(
         ReferralTrial.account_id == account_id,
         ReferralTrial.status == "active",
@@ -251,7 +251,7 @@ def request_subscription(
             detail="This plan is not currently available.",
         )
 
-    now = datetime.now(timezone.utc)
+    now = now_sast()
 
     existing_subscriptions = db.scalars(
         select(Subscription)

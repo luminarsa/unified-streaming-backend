@@ -1,4 +1,5 @@
 from collections import defaultdict
+from app.core.timezone import now_sast
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 import re
@@ -139,7 +140,7 @@ def _metrics_for_sources(db: Session, sources: list[str], date_from=None, date_t
 
 def _campaign_data(row: CampaignReferralPass, metrics: dict | None = None) -> dict:
     metrics = metrics or {}
-    now = datetime.now(timezone.utc)
+    now = now_sast()
     if not row.is_active:
         campaign_status = "paused"
     elif row.expires_at is not None and row.expires_at <= now:
@@ -221,7 +222,7 @@ def list_campaigns(db: Session, search: str | None, status: str | None,
             | CampaignReferralPass.pass_code.ilike(term)
             | CampaignReferralPass.source_identifier.ilike(term)
         )
-    now = datetime.now(timezone.utc)
+    now = now_sast()
     if status == "active":
         query = query.filter(
             CampaignReferralPass.is_active.is_(True),

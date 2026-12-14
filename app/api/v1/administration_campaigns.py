@@ -16,6 +16,7 @@ from app.services.administration_campaigns import (
     create_campaign,
     get_campaign,
     get_campaign_performance,
+    get_campaign_overview,
     list_campaign_registrations,
     list_campaigns,
     set_campaign_status,
@@ -33,26 +34,7 @@ def admin_campaign_overview(
     _auth: dict = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
-    result = list_campaigns(db, None, None, None, None, 100, 0)
-    items = result["items"]
-    totals = {
-        "campaigns_total": result["total"],
-        "campaigns_active": sum(1 for item in items if item["is_active"]),
-        "registrations": sum(item["registrations"] for item in items),
-        "verified_signups": sum(item["verified_signups"] for item in items),
-        "trials_issued": sum(item["trials_issued"] for item in items),
-        "paid_conversions": sum(item["paid_conversions"] for item in items),
-    }
-    totals["signup_to_paid_conversion_percent"] = (
-        round(totals["paid_conversions"] * 100 / totals["registrations"], 2)
-        if totals["registrations"] else 0
-    )
-    revenue = {}
-    for item in items:
-        for currency, amount in item["revenue_by_currency"].items():
-            revenue[currency] = str(float(revenue.get(currency, 0)) + float(amount))
-    return {"success": True, "totals": totals, "revenue_by_currency": revenue}
-
+    return {"success": True, **get_campaign_overview(db)}
 
 @router.get("")
 def admin_list_campaigns(

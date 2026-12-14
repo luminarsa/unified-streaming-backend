@@ -23,7 +23,7 @@ from app.models.commercial import (
     Subscription,
     Plan,
 )
-from app.core.timezone import now_sast
+from app.core.timezone import SAST, now_sast
 
 from app.utils.auth import (
     hash_password,

@@ -1,4 +1,5 @@
 
+from app.core.timezone import now_sast
 import logging
 
 from datetime import datetime, timezone
@@ -21,7 +22,7 @@ def expire_due_subscriptions(db: Session) -> dict:
     - current_period_end is less than or equal to current UTC time
     """
 
-    now = datetime.now(timezone.utc)
+    now = now_sast()
 
     try:
         # Expire referral trials at their exact UTC boundary.

@@ -61,15 +61,11 @@ def _metrics_for_sources(db: Session, sources: list[str], date_from=None, date_t
     ).group_by(Account.campaign_source_identifier).all()
 
     paid_filters = [
-        Account.campaign_source_identifier.in_(sources),
+        *account_filters,
         PaymentTransaction.status == "completed",
         PaymentTransaction.transaction_type == "initial",
         PaymentTransaction.subscription_id.isnot(None),
     ]
-    if start:
-        paid_filters.append(PaymentTransaction.completed_at >= start)
-    if end:
-        paid_filters.append(PaymentTransaction.completed_at < end)
     paid = db.query(
         Account.campaign_source_identifier,
         func.count(func.distinct(Account.id)),
@@ -191,6 +187,7 @@ def create_campaign(db: Session, payload, admin_id) -> dict:
 def list_campaigns(db: Session, search: str | None, status: str | None,
                    date_from: date | None, date_to: date | None,
                    limit: int, offset: int) -> dict:
+    _utc_bounds(date_from, date_to)
     query = db.query(CampaignReferralPass)
     if search:
         term = f"%{search.strip()}%"
@@ -354,3 +351,37 @@ def get_campaign_performance(db: Session, campaign_id: uuid.UUID,
         points.append({"date": key, **daily[key]})
         cursor += timedelta(days=1)
     return {"campaign_id": str(row.id), "date_from": date_from, "date_to": date_to, "daily": points}
+
+
+def get_campaign_overview(db: Session) -> dict:
+    rows = db.query(CampaignReferralPass).order_by(CampaignReferralPass.created_at.desc()).all()
+    metrics = _metrics_for_sources(db, [row.source_identifier for row in rows])
+    revenue = defaultdict(lambda: Decimal("0"))
+    totals = {
+        "campaigns_total": len(rows),
+        "campaigns_active": sum(1 for row in rows if row.is_active),
+        "campaigns_paused": sum(1 for row in rows if not row.is_active),
+        "registrations": 0,
+        "verified_signups": 0,
+        "trials_issued": 0,
+        "active_trials": 0,
+        "paid_conversions": 0,
+    }
+    for row in rows:
+        item = metrics.get(row.source_identifier, {})
+        for key in ("registrations", "verified_signups", "trials_issued", "active_trials", "paid_conversions"):
+            totals[key] += int(item.get(key, 0))
+        for currency, amount in item.get("revenue_by_currency", {}).items():
+            revenue[currency] += Decimal(amount)
+    totals["signup_to_paid_conversion_percent"] = (
+        round(totals["paid_conversions"] * 100 / totals["registrations"], 2)
+        if totals["registrations"] else 0
+    )
+    totals["trial_to_paid_conversion_percent"] = (
+        round(totals["paid_conversions"] * 100 / totals["trials_issued"], 2)
+        if totals["trials_issued"] else 0
+    )
+    return {
+        "totals": totals,
+        "revenue_by_currency": {currency: str(amount) for currency, amount in revenue.items()},
+    }

@@ -1,6 +1,7 @@
--- Run once in the Neon/Beekeeper SQL editor using the same PostgreSQL
--- role that Lumina uses. New sessions for this role will default to SAST.
+-- Run once in Neon/Beekeeper using the same PostgreSQL role as Lumina.
+-- This sets the current editor session and the role's default for future sessions.
+SET TIME ZONE 'Africa/Johannesburg';
 ALTER ROLE CURRENT_USER SET timezone TO 'Africa/Johannesburg';
 
--- Verify the setting in a NEW database connection after reconnecting.
+-- The current connection should now report Africa/Johannesburg.
 SHOW timezone;

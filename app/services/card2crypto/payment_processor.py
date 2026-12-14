@@ -1,4 +1,5 @@
 
+from app.core.timezone import now_sast
 import logging
 
 import calendar
@@ -231,7 +232,7 @@ def process_card2crypto_payment(
         # 7. Calculate the monthly subscription period.
         # --------------------------------------------------
 
-        now = datetime.now(timezone.utc)
+        now = now_sast()
 
         period_start, period_end = calculate_queued_subscription_period(
             db=db,

@@ -24,6 +24,7 @@ from app.api.v1.administration_onevoucher import router as administration_onevou
 from app.api.v1.administration_plans import router as administration_plans_router
 from app.api.v1.administration_email import router as administration_email_router
 from app.api.v1.administration_referral_passes import router as administration_referral_passes_router
+from app.api.v1.administration_campaigns import router as administration_campaigns_router
 
 api_router = APIRouter()
 
@@ -42,6 +43,7 @@ api_router.include_router(administration_onevoucher_router)
 api_router.include_router(administration_plans_router)
 api_router.include_router(administration_email_router)
 api_router.include_router(administration_referral_passes_router)
+api_router.include_router(administration_campaigns_router)
 api_router.include_router(account_router)
 api_router.include_router(
     devices.router,

@@ -1694,6 +1694,156 @@ def _get_unified_continue_watching(
 
 
 
+def _get_home_access_status(db: Session, account_id: UUID) -> dict:
+    """
+    Return the account's effective access state and relevant paid
+    subscription/trial record for the home-screen notification.
+    """
+    now = datetime.now(timezone.utc)
+    subscriptions = db.scalars(
+        select(Subscription)
+        .where(Subscription.account_id == account_id)
+        .order_by(Subscription.created_at.desc(), Subscription.id.desc())
+    ).all()
+
+    active_subscription = next(
+        (item for item in subscriptions if _subscription_has_access(item)),
+        None,
+    )
+    expired_subscription = next(
+        (
+            item for item in subscriptions
+            if item.status == "expired"
+            or (
+                item.status in ("active", "scheduled")
+                and item.current_period_end is not None
+                and item.current_period_end <= now
+            )
+        ),
+        None,
+    )
+    selected_subscription = active_subscription or expired_subscription
+    selected_plan = (
+        db.get(Plan, selected_subscription.plan_id)
+        if selected_subscription is not None else None
+    )
+
+    subscription_data = None
+    if selected_subscription is not None:
+        effective_status = selected_subscription.status
+        if (
+            effective_status in ("active", "scheduled")
+            and selected_subscription.current_period_end is not None
+            and selected_subscription.current_period_end <= now
+        ):
+            effective_status = "expired"
+        subscription_data = {
+            "id": str(selected_subscription.id),
+            "status": effective_status,
+            "provider": selected_subscription.provider,
+            "plan": (
+                {
+                    "id": str(selected_plan.id),
+                    "code": selected_plan.code,
+                    "name": selected_plan.name,
+                    "currency": selected_plan.currency,
+                    "price_minor": str(selected_plan.price_minor),
+                    "billing_interval": selected_plan.billing_interval,
+                }
+                if selected_plan is not None else None
+            ),
+            "current_period_start": (
+                selected_subscription.current_period_start.isoformat()
+                if selected_subscription.current_period_start else None
+            ),
+            "current_period_end": (
+                selected_subscription.current_period_end.isoformat()
+                if selected_subscription.current_period_end else None
+            ),
+            "cancel_at_period_end": selected_subscription.cancel_at_period_end,
+            "created_at": (
+                selected_subscription.created_at.isoformat()
+                if selected_subscription.created_at else None
+            ),
+        }
+
+    active_trial = db.scalar(
+        select(ReferralTrial).where(
+            ReferralTrial.account_id == account_id,
+            ReferralTrial.status == "active",
+            ReferralTrial.started_at <= now,
+            ReferralTrial.expires_at > now,
+        ).order_by(ReferralTrial.created_at.desc())
+    )
+    expired_trial = db.scalar(
+        select(ReferralTrial).where(
+            ReferralTrial.account_id == account_id,
+            (
+                (ReferralTrial.status == "expired")
+                | (
+                    (ReferralTrial.status == "active")
+                    & (ReferralTrial.expires_at.is_not(None))
+                    & (ReferralTrial.expires_at <= now)
+                )
+            ),
+        ).order_by(ReferralTrial.created_at.desc())
+    )
+
+    selected_trial = active_trial or expired_trial
+    trial_data = None
+    if selected_trial is not None:
+        trial_status = selected_trial.status
+        if (
+            trial_status == "active"
+            and selected_trial.expires_at is not None
+            and selected_trial.expires_at <= now
+        ):
+            trial_status = "expired"
+        trial_data = {
+            "id": str(selected_trial.id),
+            "status": trial_status,
+            "trial_days": selected_trial.trial_days,
+            "started_at": (
+                selected_trial.started_at.isoformat()
+                if selected_trial.started_at else None
+            ),
+            "expires_at": (
+                selected_trial.expires_at.isoformat()
+                if selected_trial.expires_at else None
+            ),
+        }
+
+    has_active_subscription = active_subscription is not None
+    has_active_trial = active_trial is not None
+    has_access = has_active_subscription or has_active_trial
+
+    if has_active_subscription:
+        access_status = "subscription_active"
+        message = None
+    elif has_active_trial:
+        access_status = "trial_active"
+        message = None
+    elif expired_trial is not None:
+        access_status = "trial_expired"
+        message = "Your free trial has expired."
+    elif expired_subscription is not None:
+        access_status = "subscription_expired"
+        message = "Your subscription has expired."
+    else:
+        access_status = "no_active_access"
+        message = None
+
+    return {
+        "has_access": has_access,
+        "has_active_subscription": has_active_subscription,
+        "has_active_trial": has_active_trial,
+        "access_status": access_status,
+        "message": message,
+        "current_subscription": subscription_data,
+        "trial": trial_data,
+    }
+
+
 def get_unified_home(
     db: Session,
     account_id: UUID,
@@ -1714,6 +1864,9 @@ def get_unified_home(
     This function does not fetch movie, TV show, or cartoon
     discovery collections from TMDB.
     """
+
+    now = datetime.now(timezone.utc)
+    access_status = _get_home_access_status(db, account_id)
 
     # -----------------------------------------------------
     # 1. Find the customer's active subscription.
@@ -2085,6 +2238,7 @@ def get_unified_home(
     # 12. Build the final response.
     # -----------------------------------------------------
     return {
+        "subscription_status": access_status,
         "user": {
             "account_id": str(account_id),
             "profile_id": str(profile.id),
@@ -2421,6 +2575,8 @@ def get_platform_home(
             detail="Platform content configuration is disabled or missing.",
         )
 
+    access_status = _get_home_access_status(db, profile.account_id)
+
     region_code = config.region_code or settings.tmdb_region
     language = config.language or settings.tmdb_language
 
@@ -2499,6 +2655,7 @@ def get_platform_home(
     ]
 
     return {
+        "subscription_status": access_status,
         "platform": {
             "id": str(platform.id),
             "name": platform.name,

@@ -1,5 +1,5 @@
 from collections import defaultdict
-from app.core.timezone import now_sast
+from app.core.timezone import SAST, now_sast
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 import re
@@ -18,8 +18,8 @@ from app.models.referral_trial import CampaignReferralPass, ReferralTrial
 
 
 def _utc_bounds(date_from: date | None, date_to: date | None):
-    start = datetime.combine(date_from, time.min, tzinfo=timezone.utc) if date_from else None
-    end = datetime.combine(date_to + timedelta(days=1), time.min, tzinfo=timezone.utc) if date_to else None
+    start = datetime.combine(date_from, time.min, tzinfo=SAST) if date_from else None
+    end = datetime.combine(date_to + timedelta(days=1), time.min, tzinfo=SAST) if date_to else None
     if start and end and end <= start:
         raise HTTPException(status_code=422, detail="date_to must be on or after date_from.")
     return start, end

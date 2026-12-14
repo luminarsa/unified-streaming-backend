@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from app.core.timezone import now_sast
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -15,7 +16,7 @@ from app.services.subscription_periods import calculate_queued_subscription_peri
 
 
 def _now():
-    return datetime.now(timezone.utc)
+    return now_sast()
 
 
 def _audit(db, admin_id, action, details=None):

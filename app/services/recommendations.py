@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from app.core.timezone import now_sast
 from typing import Any
 from uuid import UUID
 
@@ -511,7 +512,7 @@ def _get_entitled_platforms(
     and returns the platforms included in its plan.
     """
 
-    now = datetime.now(timezone.utc)
+    now = now_sast()
     trial = db.query(ReferralTrial).filter(
         ReferralTrial.account_id == account_id,
         ReferralTrial.status == "active",

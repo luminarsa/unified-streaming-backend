@@ -160,7 +160,7 @@ def get_account_profiles(
         .all()
     )
 
-    now = datetime.now(timezone.utc)
+    now = now_sast()
     active_trial = db.query(ReferralTrial).filter(
         ReferralTrial.account_id == account_id,
         ReferralTrial.status == "active",
@@ -381,7 +381,7 @@ def get_web_account_profiles(
         .all()
     )
 
-    now = datetime.now(timezone.utc)
+    now = now_sast()
     active_trial = db.query(ReferralTrial).filter(
         ReferralTrial.account_id == account_id,
         ReferralTrial.status == "active",
@@ -693,7 +693,7 @@ def get_account_subscription_management(
         .all()
     )
 
-    now = datetime.now(timezone.utc)
+    now = now_sast()
 
     def has_subscription_access(subscription):
         if subscription.status != "active":

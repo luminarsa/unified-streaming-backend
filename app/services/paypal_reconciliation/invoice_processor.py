@@ -457,13 +457,9 @@ def process_paid_invoice(
 
         transaction.provider_payment_date = payment_date
 
-        transaction.last_reconciled_at = datetime.now(
-            timezone.utc
-        )
+        transaction.last_reconciled_at = now_sast()
 
-        transaction.completed_at = datetime.now(
-            timezone.utc
-        )
+        transaction.completed_at = now_sast()
 
         transaction.billing_period_start = period_start
 

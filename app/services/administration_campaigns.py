@@ -431,7 +431,7 @@ def get_campaign_overview(db: Session) -> dict:
         if totals["registrations"] else 0
     )
     totals["trial_to_paid_conversion_percent"] = (
-        round(totals["paid_conversions"] * 100 / totals["trials_issued"], 2)
+        round(totals["trial_paid_conversions"] * 100 / totals["trials_issued"], 2)
         if totals["trials_issued"] else 0
     )
     return {

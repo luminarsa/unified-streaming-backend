@@ -5,12 +5,14 @@ from datetime import timedelta
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, func
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.core.timezone import now_sast
 
+from app.models.commercial import Subscription
+from app.models.referral_trial import ReferralTrial
 from app.models.identity import (
     Account,
     Profile,
@@ -120,13 +122,68 @@ def register_device(
     """
     Register or identify a device installation.
 
-    New devices receive a temporary name and require the
-    account owner to provide a recognisable device name.
-
-    Existing device names and confirmation status are preserved.
+    Trial-only accounts may register one device installation. The same
+    installation can reconnect normally; a second installation is rejected.
+    Paid subscription accounts retain their existing device allowance.
     """
-
     current_time = now_sast()
+
+    # Lock the account row so concurrent registration requests cannot both
+    # pass the one-device trial check.
+    account = db.scalar(
+        select(Account).where(Account.id == account_id).with_for_update()
+    )
+    if account is None:
+        raise HTTPException(status_code=404, detail="Account not found.")
+
+    active_trial = db.scalar(
+        select(ReferralTrial).where(
+            ReferralTrial.account_id == account_id,
+            ReferralTrial.status == "active",
+            ReferralTrial.started_at <= current_time,
+            ReferralTrial.expires_at > current_time,
+        )
+    )
+
+    active_paid_subscription = db.scalar(
+        select(Subscription.id).where(
+            Subscription.account_id == account_id,
+            Subscription.status.in_(["active", "scheduled"]),
+            (Subscription.current_period_start.is_(None)
+             | (Subscription.current_period_start <= current_time)),
+            (Subscription.current_period_end.is_(None)
+             | (Subscription.current_period_end > current_time)),
+        ).limit(1)
+    )
+
+    existing_device = db.scalar(
+        select(RegisteredDevice).where(
+            RegisteredDevice.account_id == account_id,
+            RegisteredDevice.device_installation_id == device_installation_id,
+        )
+    )
+
+    if active_trial and not active_paid_subscription and existing_device is None:
+        registered_count = db.scalar(
+            select(func.count(RegisteredDevice.id)).where(
+                RegisteredDevice.account_id == account_id
+            )
+        ) or 0
+        if registered_count >= 1:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "code": "TRIAL_DEVICE_LIMIT_REACHED",
+                    "message": (
+                        "Your free trial allows one registered device. "
+                        "Continue using your registered device or subscribe "
+                        "to a paid plan for the device allowance included with it."
+                    ),
+                    "max_devices": 1,
+                    "registered_devices": registered_count,
+                    "action": "USE_REGISTERED_DEVICE_OR_SUBSCRIBE",
+                },
+            )
 
     statement = (
         insert(RegisteredDevice)

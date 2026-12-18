@@ -13,6 +13,8 @@ from app.models.identity import Account
 from app.models.creator_program import CreatorReferralCode
 from app.models.referral_trial import CampaignReferralPass, ReferralTrial
 
+DEFAULT_TRIAL_DAYS = 3
+
 router = APIRouter(prefix="/admin/referral-passes", tags=["Administrator - Referral Campaigns"])
 
 
@@ -25,7 +27,7 @@ def create_campaign_referral_pass(payload: dict, _auth: dict = Depends(get_curre
     campaign_name = str(payload.get("campaign_name") or "").strip()
     pass_code = _clean(payload.get("pass_code"))
     source_identifier = str(payload.get("source_identifier") or "").strip()
-    trial_days = payload.get("trial_days", 3)
+    trial_days = DEFAULT_TRIAL_DAYS
     max_uses = payload.get("max_uses")
     if not campaign_name or not pass_code or not source_identifier:
         raise HTTPException(status_code=422, detail="campaign_name, pass_code and source_identifier are required.")
@@ -59,7 +61,7 @@ def create_campaign_referral_pass(payload: dict, _auth: dict = Depends(get_curre
     return {"success": True, "data": {
         "id": str(record.id), "pass_code": record.pass_code,
         "source_identifier": record.source_identifier, "campaign_name": record.campaign_name,
-        "trial_days": record.trial_days, "is_active": record.is_active,
+        "trial_days": DEFAULT_TRIAL_DAYS, "is_active": record.is_active,
         "max_uses": record.max_uses, "uses_count": record.uses_count,
         "expires_at": record.expires_at.isoformat() if record.expires_at else None,
     }}
@@ -98,7 +100,7 @@ def list_campaign_referral_passes(_auth: dict = Depends(get_current_admin), db: 
         items.append({
             "id": str(row.id), "pass_code": row.pass_code,
             "source_identifier": row.source_identifier, "campaign_name": row.campaign_name,
-            "trial_days": row.trial_days, "is_active": row.is_active,
+            "trial_days": DEFAULT_TRIAL_DAYS, "is_active": row.is_active,
             "expires_at": row.expires_at.isoformat() if row.expires_at else None,
             "max_uses": row.max_uses, "uses_count": row.uses_count,
             "registrations": registrations, "trials_issued": trial_count, "paid_conversions": converted_count,
@@ -122,7 +124,7 @@ def update_campaign_referral_pass(pass_id: uuid.UUID, payload: dict, _auth: dict
         days = payload["trial_days"]
         if isinstance(days, bool) or not isinstance(days, int) or not 0 <= days <= 365:
             raise HTTPException(status_code=422, detail="trial_days must be a whole number between 0 and 365.")
-        row.trial_days = days
+        row.trial_days = DEFAULT_TRIAL_DAYS
     if "max_uses" in payload:
         maximum = payload["max_uses"]
         if maximum is not None and (isinstance(maximum, bool) or not isinstance(maximum, int) or maximum < row.uses_count):

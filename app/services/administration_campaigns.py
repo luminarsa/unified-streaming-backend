@@ -15,6 +15,7 @@ from app.models.creator_program import CreatorReferralCode
 from app.models.identity import Account
 from app.models.payment_transaction import PaymentTransaction
 from app.models.referral_trial import CampaignReferralPass, ReferralTrial
+from app.services.referral_trials import DEFAULT_TRIAL_DAYS
 
 
 def _sast_bounds(date_from: date | None, date_to: date | None):
@@ -154,7 +155,7 @@ def _campaign_data(row: CampaignReferralPass, metrics: dict | None = None) -> di
         "campaign_name": row.campaign_name,
         "pass_code": row.pass_code,
         "source_identifier": row.source_identifier,
-        "trial_days": row.trial_days,
+        "trial_days": DEFAULT_TRIAL_DAYS,
         "is_active": row.is_active,
         "status": campaign_status,
         "max_uses": row.max_uses,
@@ -192,7 +193,7 @@ def create_campaign(db: Session, payload, admin_id) -> dict:
         campaign_name=name[:120],
         pass_code=code,
         source_identifier=source,
-        trial_days=payload.trial_days,
+        trial_days=DEFAULT_TRIAL_DAYS,
         max_uses=payload.max_uses,
         expires_at=payload.expires_at,
         is_active=True,
@@ -275,8 +276,10 @@ def update_campaign(db: Session, campaign_id: uuid.UUID, payload, admin_id) -> d
         row.campaign_name = name[:120]
         changes["campaign_name"] = row.campaign_name
     if payload.trial_days is not None:
-        row.trial_days = payload.trial_days
-        changes["trial_days"] = row.trial_days
+        # Kept in the request schema for older dashboard clients; trial
+        # duration is fixed globally and promo passes are attribution-only.
+        row.trial_days = DEFAULT_TRIAL_DAYS
+        changes["trial_days"] = DEFAULT_TRIAL_DAYS
     if payload.max_uses is not None or payload.clear_max_uses:
         if payload.max_uses is not None and payload.max_uses < row.uses_count:
             raise HTTPException(status_code=422, detail="max_uses cannot be lower than uses_count.")

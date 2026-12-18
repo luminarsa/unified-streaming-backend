@@ -177,7 +177,7 @@ def register_device(
                     "message": (
                         "Your free trial allows one registered device. "
                         "Continue using your registered device or subscribe "
-                        "to a paid plan for the device allowance included with it."
+                        "to a paid plan to continue under your plan's access rules."
                     ),
                     "max_devices": 1,
                     "registered_devices": registered_count,

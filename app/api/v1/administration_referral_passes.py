@@ -143,7 +143,7 @@ def update_campaign_referral_pass(pass_id: uuid.UUID, payload: dict, _auth: dict
             except ValueError:
                 raise HTTPException(status_code=422, detail="expires_at must be an ISO-8601 timestamp with timezone.")
     db.commit()
-    return {"success": True, "id": str(row.id), "pass_code": row.pass_code, "trial_days": row.trial_days, "max_uses": row.max_uses, "expires_at": row.expires_at.isoformat() if row.expires_at else None}
+    return {"success": True, "id": str(row.id), "pass_code": row.pass_code, "trial_days": DEFAULT_TRIAL_DAYS, "max_uses": row.max_uses, "expires_at": row.expires_at.isoformat() if row.expires_at else None}
 
 
 @router.patch("/{pass_id}/status")

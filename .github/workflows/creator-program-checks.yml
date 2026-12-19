@@ -140,6 +140,7 @@ jobs:
               cursor.execute(milestone_migration, prepare=False)
               cursor.execute(referral_trials_migration, prepare=False)
               cursor.execute(default_trial_migration, prepare=False)
+              cursor.execute(admin_account_migration, prepare=False)
               connection.commit()
 
               cursor.execute(

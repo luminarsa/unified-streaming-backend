@@ -587,6 +587,7 @@ def admin_assign_plan_to_account(
     db: Session,
     account_id: UUID,
     plan_id: UUID,
+    voucher_id: str | None = None,
 ) -> dict:
     """
     Create a pending subscription for a customer account.
@@ -651,6 +652,8 @@ def admin_assign_plan_to_account(
         account_id=account_id,
         plan_id=plan_id,
         status="pending",
+        provider="admin_manual",
+        voucher_id=(voucher_id.strip() if voucher_id and voucher_id.strip() else None),
         cancel_at_period_end=False,
     )
 
@@ -674,6 +677,7 @@ def admin_assign_plan_to_account(
         "plan_price_zar": f"R{_plan_display_price(plan):.2f}",
         "status": subscription.status,
         "provider": subscription.provider,
+        "voucher_id": subscription.voucher_id,
         "current_period_start": (
             subscription.current_period_start.isoformat()
             if subscription.current_period_start

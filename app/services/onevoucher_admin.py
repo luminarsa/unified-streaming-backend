@@ -13,6 +13,7 @@ from app.models.payment_transaction import PaymentTransaction
 from app.services.onevoucher import _decrypt_voucher_pin
 from app.services.creator_program import accrue_creator_commission, defer_creator_benefit_for_paid_subscription
 from app.services.subscription_periods import calculate_queued_subscription_period
+from app.services.mailing_system.account_notifications import send_subscription_confirmation_notification
 
 
 def _now():
@@ -70,6 +71,8 @@ def reveal_onevoucher_pin(db: Session, auth_context: dict, entry_uuid: UUID) -> 
         "entry_uuid": str(voucher.entry_uuid), "account_id": str(voucher.account_id),
     })
     db.commit()
+    if valid:
+        send_subscription_confirmation_notification(db, subscription.id)
     return {
         "success": True, "entry_uuid": str(voucher.entry_uuid),
         "account_id": str(voucher.account_id), "voucher_pin": pin,

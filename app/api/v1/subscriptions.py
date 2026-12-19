@@ -17,6 +17,7 @@ from app.models.payment_transaction import PaymentTransaction
 from app.db.session import get_db
 from app.utils.auth import decode_access_token
 from app.schemas.plans import PlanCreateRequest
+from app.schemas.administration_accounts import AdminAccountSubscriptionCreateRequest
 from app.services.subscriptions import (
     get_account_subscription,
     get_available_plan,
@@ -306,24 +307,15 @@ def create_new_plan(
 )
 def admin_create_account_subscription(
     account_id: UUID,
-    payload: dict,
+    payload: AdminAccountSubscriptionCreateRequest,
+    auth_context: dict = Depends(get_current_admin),
     db: Session = Depends(get_db),
-    # Add your project's admin authorization dependency here.
 ) -> dict:
-    raw_plan_id = payload.get("plan_id")
-
-    try:
-        plan_id = UUID(str(raw_plan_id))
-    except (ValueError, TypeError, AttributeError):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="A valid plan_id UUID is required.",
-        )
-
     result = admin_assign_plan_to_account(
         db=db,
         account_id=account_id,
-        plan_id=plan_id,
+        plan_id=payload.plan_id,
+        voucher_id=payload.voucher_id,
     )
 
     return {
@@ -331,6 +323,7 @@ def admin_create_account_subscription(
         "message": "Subscription assigned to the account and awaiting payment.",
         "data": result,
     }
+
 
 @router.get("/plans")
 def list_plans(

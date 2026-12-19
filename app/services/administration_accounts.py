@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import timedelta
 from app.core.timezone import now_sast
 from decimal import Decimal
 from uuid import UUID
@@ -7,8 +7,11 @@ from sqlalchemy import String, cast, func, or_
 from sqlalchemy.orm import Session
 
 from app.models.identity import Account, Profile
+from app.models.administration import AdminAuditLog
 from app.models.commercial import Card2CryptoPayment, Plan, Subscription
+from app.models.referral_trial import ReferralTrial
 from app.models.payment_transaction import PaymentTransaction
+from app.services.mailing_system.account_notifications import send_trial_started_notification
 
 
 def _profile_items(db: Session, account_id) -> list[dict]:
@@ -55,6 +58,15 @@ def _spend_summary(db: Session, account_id) -> dict:
     }
 
 
+def _trial_data(db: Session, account_id, now) -> dict:
+    trial = db.query(ReferralTrial).filter(ReferralTrial.account_id == account_id).first()
+    if trial is None:
+        return {"exists": False, "status": "not_started", "is_active": False, "trial_days": None, "started_at": None, "expires_at": None, "referral_code_used": None, "campaign_source_identifier": None}
+    effective_status = trial.status
+    if trial.status == "active" and trial.expires_at and trial.expires_at <= now:
+        effective_status = "expired"
+    return {"exists": True, "status": effective_status, "is_active": effective_status == "active", "trial_days": trial.trial_days, "started_at": trial.started_at.isoformat() if trial.started_at else None, "expires_at": trial.expires_at.isoformat() if trial.expires_at else None, "referral_code_used": trial.referral_code_used, "campaign_source_identifier": trial.campaign_source_identifier}
+
 def list_admin_accounts(
     db: Session,
     search: str | None = None,
@@ -92,6 +104,7 @@ def list_admin_accounts(
             "created_at": account.created_at.isoformat() if account.created_at else None,
             "profiles": _profile_items(db, account.id),
             "active_subscriptions_count": int(active_count),
+            "trial": _trial_data(db, account.id, now),
             "total_spend": _spend_summary(db, account.id),
         })
 
@@ -130,6 +143,7 @@ def get_admin_account_detail(db: Session, account_id: UUID) -> dict | None:
             "end_date": subscription.current_period_end.isoformat() if subscription.current_period_end else None,
             "next_billing_at": subscription.next_billing_at.isoformat() if subscription.next_billing_at else None,
             "created_at": subscription.created_at.isoformat() if subscription.created_at else None,
+            "voucher_id": subscription.voucher_id,
         }
         if subscription.status == "active" and (
             subscription.current_period_end is None or subscription.current_period_end > now
@@ -163,6 +177,7 @@ def get_admin_account_detail(db: Session, account_id: UUID) -> dict | None:
             "updated_at": account.updated_at.isoformat() if account.updated_at else None,
             "profiles": _profile_items(db, account.id),
         },
+        "trial": _trial_data(db, account.id, now),
         "subscriptions": {
             "currently_active": active_subscriptions,
             "pending": pending_subscriptions,
@@ -187,3 +202,40 @@ def get_admin_account_detail(db: Session, account_id: UUID) -> dict | None:
             for tx, card_payment in transactions
         ],
     }
+
+def admin_create_account_trial(db: Session, account_id: UUID, admin_id: UUID, trial_days: int = 3) -> dict:
+    """Immediately grant or renew a trial for an existing customer account."""
+    from fastapi import HTTPException
+    if trial_days < 1 or trial_days > 90:
+        raise HTTPException(status_code=422, detail="trial_days must be between 1 and 90.")
+    account = db.query(Account).filter(Account.id == account_id).with_for_update().first()
+    if account is None:
+        raise HTTPException(status_code=404, detail="Customer account was not found.")
+    if account.status != "active":
+        raise HTTPException(status_code=400, detail="Cannot grant a trial to an inactive account.")
+    now = now_sast()
+    paid_subscription = db.query(Subscription).filter(Subscription.account_id == account_id, Subscription.status.in_(("active", "scheduled")), or_(Subscription.current_period_start.is_(None), Subscription.current_period_start <= now), or_(Subscription.current_period_end.is_(None), Subscription.current_period_end > now)).first()
+    if paid_subscription:
+        raise HTTPException(status_code=409, detail="This account already has an active subscription. End or resolve it before granting a trial.")
+    trial = db.query(ReferralTrial).filter(ReferralTrial.account_id == account_id).with_for_update().first()
+    if trial and trial.status == "active" and trial.expires_at and trial.expires_at > now:
+        raise HTTPException(status_code=409, detail="This account already has an active free trial.")
+    expires_at = now + timedelta(days=trial_days)
+    if trial is None:
+        trial = ReferralTrial(account_id=account_id, trial_days=trial_days, status="active", started_at=now, expires_at=expires_at)
+        db.add(trial)
+        db.flush()
+    else:
+        trial.trial_days = trial_days
+        trial.started_at = now
+        trial.expires_at = expires_at
+        trial.status = "active"
+    db.add(AdminAuditLog(admin_account_id=admin_id, action="account_trial_granted", details={"account_id": str(account_id), "trial_id": str(trial.id), "trial_days": trial_days, "expires_at": expires_at.isoformat()}))
+    try:
+        db.commit()
+        db.refresh(trial)
+    except Exception:
+        db.rollback()
+        raise
+    send_trial_started_notification(db, account_id)
+    return {"id": str(trial.id), "account_id": str(trial.account_id), "status": trial.status, "trial_days": trial.trial_days, "started_at": trial.started_at.isoformat() if trial.started_at else None, "expires_at": trial.expires_at.isoformat() if trial.expires_at else None, "referral_code_used": trial.referral_code_used, "campaign_source_identifier": trial.campaign_source_identifier}

@@ -206,6 +206,9 @@ class Subscription(Base):
     status = Column(String(30), default="pending", nullable=False)
 
     provider = Column(String(50))
+    # Optional voucher reference entered by an administrator; null for
+    # manually assigned subscriptions that do not use a voucher.
+    voucher_id = Column(String(64), nullable=True)
     provider_customer_id = Column(String(200))
     provider_subscription_id = Column(String(200))
 

@@ -118,6 +118,7 @@ jobs:
           milestone_migration = Path("database/sql/creator_milestone_bonuses.sql").read_text(encoding="utf-8")
           referral_trials_migration = Path("database/sql/referral_trials_and_campaigns.sql").read_text(encoding="utf-8")
           default_trial_migration = Path("database/sql/default_registration_trial.sql").read_text(encoding="utf-8")
+          admin_account_migration = Path("database/sql/admin_account_subscription_management.sql").read_text(encoding="utf-8")
 
           with connection.cursor() as cursor:
               cursor.execute(baseline_sql)
@@ -128,6 +129,7 @@ jobs:
               cursor.execute(milestone_migration, prepare=False)
               cursor.execute(referral_trials_migration, prepare=False)
               cursor.execute(default_trial_migration, prepare=False)
+              cursor.execute(admin_account_migration, prepare=False)
               connection.commit()
 
               # All migrations must be safe to rerun without duplicate objects.
@@ -138,6 +140,7 @@ jobs:
               cursor.execute(milestone_migration, prepare=False)
               cursor.execute(referral_trials_migration, prepare=False)
               cursor.execute(default_trial_migration, prepare=False)
+              cursor.execute(admin_account_migration, prepare=False)
               connection.commit()
 
               cursor.execute(
@@ -268,6 +271,7 @@ jobs:
           milestone_migration = Path("database/sql/creator_milestone_bonuses.sql").read_text(encoding="utf-8")
           referral_trials_migration = Path("database/sql/referral_trials_and_campaigns.sql").read_text(encoding="utf-8")
           default_trial_migration = Path("database/sql/default_registration_trial.sql").read_text(encoding="utf-8")
+          admin_account_migration = Path("database/sql/admin_account_subscription_management.sql").read_text(encoding="utf-8")
           statements = (
               parse_sql(migration)
               + parse_sql(marketing_migration)
@@ -276,6 +280,7 @@ jobs:
               + parse_sql(milestone_migration)
               + parse_sql(referral_trials_migration)
               + parse_sql(default_trial_migration)
+              + parse_sql(admin_account_migration)
           )
           assert statements, "Creator programme migrations contain no SQL statements."
           print(f"PostgreSQL parser accepted {len(statements)} statements.")

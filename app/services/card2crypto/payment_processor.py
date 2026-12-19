@@ -15,6 +15,7 @@ from app.models.commercial import (
 )
 from app.models.payment_transaction import PaymentTransaction
 from app.services.subscription_periods import calculate_queued_subscription_period
+from app.services.mailing_system.account_notifications import send_subscription_confirmation_notification
 from app.services.creator_program import (
     accrue_creator_commission,
     defer_creator_benefit_for_paid_subscription,
@@ -293,6 +294,8 @@ def process_card2crypto_payment(
         # --------------------------------------------------
 
         db.commit()
+
+        send_subscription_confirmation_notification(db, subscription.id)
 
         logger.info(
             "Card2Crypto payment completed successfully. "

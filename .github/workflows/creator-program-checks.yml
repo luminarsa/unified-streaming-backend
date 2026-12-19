@@ -271,6 +271,7 @@ jobs:
           milestone_migration = Path("database/sql/creator_milestone_bonuses.sql").read_text(encoding="utf-8")
           referral_trials_migration = Path("database/sql/referral_trials_and_campaigns.sql").read_text(encoding="utf-8")
           default_trial_migration = Path("database/sql/default_registration_trial.sql").read_text(encoding="utf-8")
+          admin_account_migration = Path("database/sql/admin_account_subscription_management.sql").read_text(encoding="utf-8")
           statements = (
               parse_sql(migration)
               + parse_sql(marketing_migration)

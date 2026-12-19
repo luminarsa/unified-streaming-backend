@@ -11,6 +11,7 @@ from app.models.administration import AdminAuditLog
 from app.models.commercial import Card2CryptoPayment, Plan, Subscription
 from app.models.referral_trial import ReferralTrial
 from app.models.payment_transaction import PaymentTransaction
+from app.services.mailing_system.account_notifications import send_trial_started_notification
 
 
 def _profile_items(db: Session, account_id) -> list[dict]:
@@ -236,4 +237,5 @@ def admin_create_account_trial(db: Session, account_id: UUID, admin_id: UUID, tr
     except Exception:
         db.rollback()
         raise
+    send_trial_started_notification(db, account_id)
     return {"id": str(trial.id), "account_id": str(trial.account_id), "status": trial.status, "trial_days": trial.trial_days, "started_at": trial.started_at.isoformat() if trial.started_at else None, "expires_at": trial.expires_at.isoformat() if trial.expires_at else None, "referral_code_used": trial.referral_code_used, "campaign_source_identifier": trial.campaign_source_identifier}

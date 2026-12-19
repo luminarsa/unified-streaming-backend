@@ -223,6 +223,7 @@ def admin_create_account_trial(db: Session, account_id: UUID, admin_id: UUID, tr
     if trial is None:
         trial = ReferralTrial(account_id=account_id, trial_days=trial_days, status="active", started_at=now, expires_at=expires_at)
         db.add(trial)
+        db.flush()
     else:
         trial.trial_days = trial_days
         trial.started_at = now

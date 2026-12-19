@@ -36,6 +36,7 @@ from app.utils.auth import (
 from app.services.mailing_system.email_service import send_email
 from app.services.mailing_system.email_templates import registration_verification_email
 from app.services.referral_trials import apply_registration_referral, activate_registration_trial
+from app.services.mailing_system.account_notifications import send_trial_started_notification
 
 # -------------------------------------------------
 # EMAIL VERIFICATION SETTINGS
@@ -503,6 +504,9 @@ def verify_registration_code(
 
         db.add(session)
         db.commit()
+
+        # Trial notification is sent only after account verification and trial activation commit.
+        send_trial_started_notification(db, account.id)
 
         return {
             "success": True,

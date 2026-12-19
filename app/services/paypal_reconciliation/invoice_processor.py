@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.models.payment_transaction import PaymentTransaction
 from app.models.commercial import Subscription, Plan
 from app.services.subscription_periods import calculate_queued_subscription_period
+from app.services.mailing_system.account_notifications import send_subscription_confirmation_notification
 from app.services.creator_program import (
     accrue_creator_commission,
     defer_creator_benefit_for_paid_subscription,
@@ -492,6 +493,8 @@ def process_paid_invoice(
         # -------------------------------------------------
 
         db.commit()
+
+        send_subscription_confirmation_notification(db, subscription.id)
 
         return {
             "success": True,

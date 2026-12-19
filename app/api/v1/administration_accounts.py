@@ -5,7 +5,9 @@ from sqlalchemy.orm import Session
 
 from app.api.v1.administration_dependencies import get_current_admin
 from app.db.session import get_db
+from app.schemas.administration_accounts import AdminAccountTrialCreateRequest
 from app.services.administration_accounts import (
+    admin_create_account_trial,
     get_admin_account_detail,
     list_admin_accounts,
 )
@@ -48,3 +50,24 @@ def admin_get_account(
     if not result:
         raise HTTPException(status_code=404, detail="Account was not found.")
     return result
+
+
+
+@router.post("/{account_id}/trial", status_code=201)
+def admin_grant_account_trial(
+    account_id: UUID,
+    payload: AdminAccountTrialCreateRequest,
+    auth_context: dict = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    trial = admin_create_account_trial(
+        db=db,
+        account_id=account_id,
+        admin_id=auth_context["admin"].id,
+        trial_days=payload.trial_days,
+    )
+    return {
+        "success": True,
+        "message": "Free trial granted successfully.",
+        "data": trial,
+    }

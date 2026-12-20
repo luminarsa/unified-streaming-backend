@@ -234,6 +234,11 @@ def get_account_profiles(
                     simultaneous_streams_limit,
                 )
 
+    # A trial grants access without pretending it is a paid subscription.
+    # Trial-only accounts are limited to one simultaneous stream/device.
+    if not has_active_access and active_trial is not None:
+        simultaneous_streams_limit = 1
+
     # ---------------------------------------------
     # 9. Return account, device and profile details
     # ---------------------------------------------
@@ -455,6 +460,11 @@ def get_web_account_profiles(
                     simultaneous_streams_limit,
                 )
 
+    # A trial grants access without pretending it is a paid subscription.
+    # Trial-only accounts are limited to one simultaneous stream/device.
+    if not has_active_access and active_trial is not None:
+        simultaneous_streams_limit = 1
+
     # ---------------------------------------------
     # 7. Return account and profile details
     # ---------------------------------------------
@@ -468,7 +478,7 @@ def get_web_account_profiles(
                 profile_limit - total_profile_count,
             ),
             "can_create_profile": (
-                has_active_access
+                (has_active_access or active_trial is not None)
                 and total_profile_count < profile_limit
             ),
             "profiles": profile_list,

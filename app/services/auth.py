@@ -23,6 +23,7 @@ from app.models.commercial import (
     Subscription,
     Plan,
 )
+from app.models.referral_trial import ReferralTrial
 from app.core.timezone import SAST, now_sast
 
 from app.utils.auth import (
@@ -1066,6 +1067,15 @@ def create_profile(
         # 4. FIND ACTIVE SUBSCRIPTION AND PLAN
         # -----------------------------------------
 
+        active_trial = db.scalar(
+            select(ReferralTrial).where(
+                ReferralTrial.account_id == account_id,
+                ReferralTrial.status == "active",
+                ReferralTrial.started_at <= current_time,
+                ReferralTrial.expires_at > current_time,
+            )
+        )
+
         subscription_data = db.execute(
             select(Subscription, Plan)
             .join(
@@ -1075,6 +1085,10 @@ def create_profile(
             .where(
                 Subscription.account_id == account_id,
                 Subscription.status == "active",
+                (Subscription.current_period_start.is_(None)
+                 | (Subscription.current_period_start <= current_time)),
+                (Subscription.current_period_end.is_(None)
+                 | (Subscription.current_period_end > current_time)),
                 Plan.is_active.is_(True),
             )
             .order_by(
@@ -1082,25 +1096,29 @@ def create_profile(
             )
         ).first()
 
-        if subscription_data is None:
+        if subscription_data is None and active_trial is None:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail={
                     "code": "ACTIVE_SUBSCRIPTION_REQUIRED",
-                    "message": "An active subscription is required to create additional profiles.",
+                    "message": "An active subscription or free trial is required to create additional profiles.",
                 },
             )
-
-        subscription, plan = subscription_data
 
         # -----------------------------------------
         # 5. CALCULATE PROFILE LIMIT
         # -----------------------------------------
 
-        max_profiles = max(
-            5,
-            plan.max_simultaneous_streams,
-        )
+        if subscription_data is not None:
+            subscription, plan = subscription_data
+            max_profiles = max(
+                5,
+                plan.max_simultaneous_streams,
+            )
+        else:
+            # Trial access retains the standard five-profile allowance.
+            # Device registration independently enforces the one-device trial limit.
+            max_profiles = 5
 
         # -----------------------------------------
         # 6. COUNT EXISTING PROFILES

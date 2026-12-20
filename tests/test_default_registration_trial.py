@@ -3,9 +3,6 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
 
-import pytest
-from fastapi import HTTPException
-
 from app.services import referral_trials
 from app.services.devices import register_device
 
@@ -67,23 +64,26 @@ def test_invalid_promo_code_does_not_remove_default_trial(monkeypatch):
     assert trial.campaign_source_identifier is None
 
 
-def test_second_device_is_rejected_during_trial(monkeypatch):
+def test_trial_account_can_register_multiple_distinct_devices(monkeypatch):
     db = MagicMock()
     account_id = uuid4()
-    active_trial = SimpleNamespace()
-    db.scalar.side_effect = [
-        SimpleNamespace(id=account_id),  # locked account row
-        active_trial,                    # active trial
-        None,                             # no active paid subscription
-        None,                             # requested installation not registered
-        1,                                # one other device is already registered
+    db.scalar.return_value = SimpleNamespace(id=account_id)
+    db.query.return_value.filter.return_value.first.return_value = None
+    first_device = SimpleNamespace(id=uuid4())
+    second_device = SimpleNamespace(id=uuid4())
+    db.execute.side_effect = [
+        SimpleNamespace(scalar_one=lambda: first_device),
+        SimpleNamespace(scalar_one=lambda: second_device),
     ]
-    monkeypatch.setattr("app.services.devices.now_sast", lambda: datetime(2026, 12, 18, 12, 0))
+    monkeypatch.setattr(
+        "app.services.devices.now_sast",
+        lambda: datetime(2026, 12, 18, 12, 0),
+    )
 
-    with pytest.raises(HTTPException) as exc:
-        register_device(db, account_id, uuid4(), "browser")
+    first = register_device(db, account_id, uuid4(), "browser")
+    second = register_device(db, account_id, uuid4(), "tv")
 
-    assert exc.value.status_code == 403
-    assert exc.value.detail["code"] == "TRIAL_DEVICE_LIMIT_REACHED"
-    assert exc.value.detail["max_devices"] == 1
-    db.execute.assert_not_called()
+    assert first is first_device
+    assert second is second_device
+    assert db.execute.call_count == 2
+    assert db.commit.call_count == 2

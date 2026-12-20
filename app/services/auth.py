@@ -1117,7 +1117,6 @@ def create_profile(
             )
         else:
             # Trial access retains the standard five-profile allowance.
-            # Device registration independently enforces the one-device trial limit.
             max_profiles = 5
 
         # -----------------------------------------
